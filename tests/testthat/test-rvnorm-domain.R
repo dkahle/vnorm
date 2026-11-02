@@ -442,7 +442,7 @@ test_that("rvnorm(noise = \"domain\") stops when it cannot locate the variety pr
       400, mp("(x - 1)^3"), sd = 1e-5, noise = "domain", rejection = TRUE,
       w = c(0.999, 1.001), seed = 17
     ),
-    "locates the variety only to about"
+    "locates the variety only to about .*, not within 1e-07, 1% of the noise's smallest sd"
   )
 
   # the reduced polynomial is exact
@@ -519,13 +519,121 @@ test_that("rvnorm(noise = \"domain\") rejects options it does not support", {
   )
 })
 
+test_that("rvnorm(noise = \"none\") returns the projected pilot draws", {
+  calls <- mock_pilot(near_circle(200))
+
+  out <- rvnorm(
+    100, circle, sd = 0.01, noise = "none", output = "tibble", chains = 2,
+    seed = 3
+  )
+  expect_named(out, c("x", "y", ".chain", ".iteration", ".draw"))
+  expect_equal(nrow(out), 100)
+  expect_equal(sqrt(out$x^2 + out$y^2), rep(1, 100), tolerance = 1e-12)
+  expect_equal(as.vector(table(out$.chain)), c(50L, 50L))
+  expect_equal(out$.draw, 1:100)
+
+  # the pilot's scale is sd
+  args <- calls$args[[1]]
+  expect_equal(args$pilot_sd, 0.01)
+  expect_equal(args$seed, 3)
+  expect_equal(args$pilot_args$chains, 2L)
+
+  # "simple" output holds the same points
+  simple <- rvnorm(100, circle, sd = 0.01, noise = "none", chains = 2, seed = 3)
+  expect_equal(simple, as.data.frame(out[, c("x", "y")]))
+
+  # unless pilot_sd sets it
+  rvnorm(100, circle, sd = 0.5, pilot_sd = 0.02, noise = "none")
+  expect_equal(calls$args[[3]]$pilot_sd, 0.02)
+  rvnorm(100, circle, pilot_sd = 0.02, noise = "none")
+  expect_equal(calls$args[[4]]$pilot_sd, 0.02)
+})
+
+test_that("rvnorm(noise = \"none\") gives the points to which noise = \"domain\" adds noise", {
+  # with noise sd 0.1, domain noise projects draws of scale 0.01, and keeps
+  # those of a squared factor with probability 1 / 2: it adds its noise to
+  # the draws of noise = "none" with sd = 0.01, seed for seed
+  mock_pilot(near_circle(400))
+  domain <- rvnorm(
+    100, circle^2, sd = 0.1, noise = "domain", output = "tibble",
+    chains = 2, seed = 3
+  )
+  none <- rvnorm(
+    100, circle^2, sd = 0.01, noise = "none", output = "tibble", chains = 2,
+    seed = 3
+  )
+  latent <- domain[, c("x_proj", "y_proj", ".chain", ".iteration", ".draw")]
+  names(latent) <- names(none)
+  expect_identical(none, latent)
+  # the mock ignores the seed, so the points differ by the thinning alone
+  expect_false(identical(
+    rvnorm(100, circle^2, sd = 0.01, noise = "none", chains = 2, seed = 4),
+    as.data.frame(none[, c("x", "y")])
+  ))
+})
+
+test_that("rvnorm(noise = \"none\") checks its scale and options", {
+  expect_error(rvnorm(10, circle, Sigma = 0.01, noise = "none"), "takes no `Sigma`")
+  expect_error(
+    rvnorm(10, circle, sd = c(0.1, 0.2), noise = "none"),
+    "`sd` must be a single positive numeric"
+  )
+  expect_error(rvnorm(10, circle, sd = -1, noise = "none"), "`sd` must be positive")
+  expect_error(rvnorm(10, circle, noise = "none"), "`sd` must be supplied")
+  expect_error(
+    rvnorm(10, circle, sd = 0.1, noise = "none", homo = FALSE),
+    "`homo` describes codomain noise; `noise = \"none\"`"
+  )
+  expect_error(
+    rvnorm(10, circle, sd = 0.1, noise = "none", inc_warmup = TRUE),
+    "`inc_warmup = TRUE` is not available with `noise = \"none\"`"
+  )
+  expect_error(
+    rvnorm(10, circle, sd = 0.1, noise = "none", output = "stanfit"),
+    "`output = \"stanfit\"` is not available with `noise = \"none\"`"
+  )
+})
+
+test_that("rvnorm(noise = \"none\") stops when it cannot locate the variety well inside sd", {
+  # expanded, (x - 1)^3 locates its root only to about 2e-5, which is no
+  # better than the draws of scale 1e-5 it projects
+  expect_error(
+    rvnorm(
+      400, mp("(x - 1)^3"), sd = 1e-5, noise = "none", rejection = TRUE,
+      w = c(0.999, 1.001), seed = 17
+    ),
+    "not within 1e-06, a tenth of `sd`"
+  )
+  expect_error(
+    rvnorm(
+      400, mp("(x - 1)^3"), pilot_sd = 1e-5, noise = "none",
+      rejection = TRUE, w = c(0.999, 1.001), seed = 17
+    ),
+    "not within 1e-06, a tenth of `pilot_sd`"
+  )
+
+  # the reduced polynomial is exact
+  z <- rvnorm(
+    400, mp("x - 1"), sd = 1e-5, noise = "none", rejection = TRUE,
+    w = c(0.999, 1.001), seed = 17
+  )
+  expect_true(all(z$x == 1))
+
+  # and the cube's points are well inside a larger sd
+  z <- rvnorm(
+    400, mp("(x - 1)^3"), sd = 0.01, noise = "none", rejection = TRUE,
+    w = 1.5, seed = 18
+  )
+  expect_lt(max(abs(z$x - 1)), 1e-3)
+})
+
 test_that("rvnorm(noise = \"domain\", code_only = TRUE) returns the pilot's program", {
   code <- rvnorm(10, circle, sd = 0.1, noise = "domain", w = 1.5, code_only = TRUE)
   expect_match(code, "real<lower=-1.56,upper=1.56> x;", fixed = TRUE)
   expect_match(code, "g/ndg", fixed = TRUE)
 })
 
-test_that("rvnorm(noise = \"domain\") samples its pilot with the window templates", {
+test_that("rvnorm(noise = \"domain\") and (noise = \"none\") sample their pilots with the window templates", {
   draws <- near_circle(200)
   capture <- new.env(parent = emptyenv())
   exe <- withr::local_tempfile()
@@ -558,6 +666,16 @@ test_that("rvnorm(noise = \"domain\") samples its pilot with the window template
   expect_equal(data$si, 0.01)
   expect_equal(data$w, 1.56)
   expect_equal(nrow(out), 100)
+
+  # without noise, the pilot's scale is sd
+  capture$name <- NULL
+  out <- rvnorm(100, circle, sd = 0.02, noise = "none", w = 1.5, chains = 2)
+  data <- jsonlite::read_json(capture$args$data, simplifyVector = TRUE)
+  expect_identical(capture$name, "2_2_vn_w")
+  expect_equal(data$si, 0.02)
+  expect_equal(data$w, 1.62)
+  expect_named(out, c("x", "y"))
+  expect_equal(nrow(out), 100)
 })
 
 test_that("rvnorm(noise = \"domain\", rejection = TRUE) is uniform in arclength", {
@@ -580,6 +698,13 @@ test_that("rvnorm(noise = \"domain\", rejection = TRUE) is uniform in arclength"
 
   e <- as.matrix(out[, c("x", "y")] - out[, c("x_proj", "y_proj")])
   expect_gt(stats::ks.test(rowSums(e^2) / 0.05^2, "pchisq", 2)$p.value, 0.01)
+
+  # noise = "none" with the pilot's scale gives the same points
+  none <- withr::with_seed(1, rvnorm(
+    1500, ell, sd = 0.005, noise = "none", rejection = TRUE,
+    w = list(x = c(-2.3, 2.3), y = c(-1.3, 1.3))
+  ))
+  expect_identical(unname(as.matrix(none)), unname(as.matrix(out[, c("x_proj", "y_proj")])))
 })
 
 test_that("rvnorm(noise = \"domain\") samples with CmdStan", {

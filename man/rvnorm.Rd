@@ -20,7 +20,7 @@ rvnorm(
   verbose = FALSE,
   cores = min(chains, getOption("mc.cores", 1L)),
   homo = TRUE,
-  noise = c("codomain", "domain"),
+  noise = c("codomain", "domain", "none"),
   pilot_sd = NULL,
   w,
   vars,
@@ -48,7 +48,9 @@ that polynomial.}
 a positive scalar. For polynomial-list sampling, \code{sd} may be a positive
 scalar or a positive vector matching the Stan target dimension. With
 \code{noise = "domain"}, \code{sd} gives the standard deviations of the noise in the
-space of the variables: a scalar, or one per variable in \code{vars}.}
+space of the variables: a scalar, or one per variable in \code{vars}. With
+\code{noise = "none"}, \code{sd} is the scale of the draws projected onto the
+variety, a positive scalar, and the default for \code{pilot_sd}.}
 
 \item{output}{One of \code{"simple"}, \code{"tibble"}, or \code{"stanfit"}.}
 
@@ -59,7 +61,7 @@ positive-definite covariance matrix matching the Stan target dimension.
 With \code{noise = "domain"}, \code{Sigma} is the covariance of the noise in the
 space of the variables: a scalar variance, a vector of variances, or a
 covariance matrix over the variables in \code{vars}, in sorted order unless
-its entries are named.}
+its entries are named. \code{noise = "none"} takes no \code{Sigma}.}
 
 \item{rejection}{If \code{TRUE}, rejection sampling is used.}
 
@@ -90,15 +92,17 @@ distribution.}
 variety normal distribution, a normal kernel on the polynomial's values
 (see \code{homo}). \code{"domain"} gives points nearly uniform on the variety plus
 multivariate normal noise in the space of the variables, with covariance
-from \code{sd} or \code{Sigma}; see Details.}
+from \code{sd} or \code{Sigma}. \code{"none"} gives those points on the variety alone.
+See Details.}
 
-\item{pilot_sd}{With \code{noise = "domain"}, the scale of the homogeneous
-variety normal whose draws are projected onto the variety to give its
-uniform points. Where the variety is smooth, their distribution differs
-from uniform by terms of order \code{pilot_sd^2} times the variety's squared
-curvature (see Details for repeated factors); the cost of sampling
-grows roughly like \code{1 / pilot_sd}. Defaults to a tenth of the noise
-scale, \code{sqrt(mean(diag(Sigma))) / 10}.}
+\item{pilot_sd}{With \code{noise = "domain"} or \code{"none"}, the scale of the
+homogeneous variety normal whose draws are projected onto the variety to
+give its uniform points. Where the variety is smooth, their distribution
+differs from uniform by terms of order \code{pilot_sd^2} times the variety's
+squared curvature (see Details for repeated factors); the cost of
+sampling grows roughly like \code{1 / pilot_sd}. With \code{noise = "domain"}, it
+defaults to a tenth of the noise scale, \code{sqrt(mean(diag(Sigma))) / 10};
+with \code{noise = "none"}, to \code{sd}.}
 
 \item{w}{A named list of box constraints for vectors to be passed to Stan,
 see examples. If a single number, a box window \verb{(-w, w)} is applied to all
@@ -171,15 +175,16 @@ only systems where it is 0 everywhere off the variety are rejected.
 With \code{noise = "domain"}, each draw is \code{x = u + e}, where \code{u} is nearly
 uniform on the variety (by arclength, area, and so on, and within the
 window \code{w} when one is given) and \code{e} is normal with mean 0 and
-covariance from \code{sd} or \code{Sigma}. The points \code{u} are draws of the
-homogeneous variety normal with scale \code{pilot_sd}, each moved to the
-closest point on the variety; draws whose projection fails, as near
-singular points, are replaced by further pilot runs, whose chains
-continue the numbering in \code{.chain}. The window bounds \code{u}, not \code{x}.
-Each \code{u} lies on the variety to within 1\% of the noise's smallest
-standard deviation; near a repeated factor the expanded polynomial
-loses precision, and \code{rvnorm()} stops when it cannot locate the variety
-that closely.
+covariance from \code{sd} or \code{Sigma}. With \code{noise = "none"}, each draw is a
+point \code{u} alone. The points \code{u} are draws of the homogeneous variety
+normal with scale \code{pilot_sd}, each moved to the closest point on the
+variety; draws whose projection fails, as near singular points, are
+replaced by further pilot runs, whose chains continue the numbering in
+\code{.chain}. The window bounds \code{u}, not \code{x}. Each \code{u} lies on the variety
+to within 1\% of the noise's smallest standard deviation, or with
+\code{noise = "none"}, a tenth of \code{pilot_sd}; near a repeated factor the
+expanded polynomial loses precision, and \code{rvnorm()} stops when it cannot
+locate the variety that closely.
 
 Uniform points need a variety of finite size: compact, or bounded by
 the window \code{w}. On a component where \code{poly} has a factor such as
@@ -191,10 +196,11 @@ system, whose correction one draw cannot estimate, it stops. The
 approximation is of order \code{pilot_sd^2} where the variety is smooth, and
 isolated singular points, such as crossings, do not affect it. As with
 codomain noise, chains do not cross between disconnected components, so
-\code{rejection = TRUE} suits such varieties better. \code{"tibble"} output adds
-the points \code{u} as \verb{<var>_proj} columns; \code{"stanfit"} output and
-\code{inc_warmup = TRUE} are not available. A given \code{seed} also seeds the
-noise, without changing R's random number stream.
+\code{rejection = TRUE} suits such varieties better. With
+\code{noise = "domain"}, \code{"tibble"} output adds the points \code{u} as
+\verb{<var>_proj} columns. \code{"stanfit"} output and \code{inc_warmup = TRUE} are not
+available. A given \code{seed} also seeds the noise and the correction for
+repeated factors, without changing R's random number stream.
 }
 \examples{
 
@@ -487,5 +493,9 @@ ggplot(samps, aes(x, y)) +
   geom_point(size = .5) +
   geom_point(aes(x_proj, y_proj), size = .5, color = "red") +
   coord_equal()
+
+# no noise: the points on the ellipse alone
+samps <- rvnorm(2000, p, sd = .01, noise = "none")
+plot(samps, asp = 1)
 }
 }

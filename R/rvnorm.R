@@ -14,7 +14,9 @@
 #'   a positive scalar. For polynomial-list sampling, `sd` may be a positive
 #'   scalar or a positive vector matching the Stan target dimension. With
 #'   `noise = "domain"`, `sd` gives the standard deviations of the noise in the
-#'   space of the variables: a scalar, or one per variable in `vars`.
+#'   space of the variables: a scalar, or one per variable in `vars`. With
+#'   `noise = "none"`, `sd` is the scale of the draws projected onto the
+#'   variety, a positive scalar, and the default for `pilot_sd`.
 #' @param Sigma Covariance parameter. For single-polynomial sampling, only a
 #'   positive scalar variance is supported. For polynomial-list sampling,
 #'   `Sigma` may be a positive scalar variance, a positive diagonal vector, or a
@@ -22,7 +24,7 @@
 #'   With `noise = "domain"`, `Sigma` is the covariance of the noise in the
 #'   space of the variables: a scalar variance, a vector of variances, or a
 #'   covariance matrix over the variables in `vars`, in sorted order unless
-#'   its entries are named.
+#'   its entries are named. `noise = "none"` takes no `Sigma`.
 #' @param output One of `"simple"`, `"tibble"`, or `"stanfit"`.
 #' @param rejection If `TRUE`, rejection sampling is used.
 #' @param chains The number of Markov chains to run.
@@ -43,14 +45,16 @@
 #'   variety normal distribution, a normal kernel on the polynomial's values
 #'   (see `homo`). `"domain"` gives points nearly uniform on the variety plus
 #'   multivariate normal noise in the space of the variables, with covariance
-#'   from `sd` or `Sigma`; see Details.
-#' @param pilot_sd With `noise = "domain"`, the scale of the homogeneous
-#'   variety normal whose draws are projected onto the variety to give its
-#'   uniform points. Where the variety is smooth, their distribution differs
-#'   from uniform by terms of order `pilot_sd^2` times the variety's squared
-#'   curvature (see Details for repeated factors); the cost of sampling
-#'   grows roughly like `1 / pilot_sd`. Defaults to a tenth of the noise
-#'   scale, `sqrt(mean(diag(Sigma))) / 10`.
+#'   from `sd` or `Sigma`. `"none"` gives those points on the variety alone.
+#'   See Details.
+#' @param pilot_sd With `noise = "domain"` or `"none"`, the scale of the
+#'   homogeneous variety normal whose draws are projected onto the variety to
+#'   give its uniform points. Where the variety is smooth, their distribution
+#'   differs from uniform by terms of order `pilot_sd^2` times the variety's
+#'   squared curvature (see Details for repeated factors); the cost of
+#'   sampling grows roughly like `1 / pilot_sd`. With `noise = "domain"`, it
+#'   defaults to a tenth of the noise scale, `sqrt(mean(diag(Sigma))) / 10`;
+#'   with `noise = "none"`, to `sd`.
 #' @param verbose If `TRUE`, print additional progress messages.
 #' @param vars Character vector of the variables to sample. Defaults to the
 #'   variables of `poly`, and must include all of them. The distribution is
@@ -100,15 +104,16 @@
 #'   With `noise = "domain"`, each draw is `x = u + e`, where `u` is nearly
 #'   uniform on the variety (by arclength, area, and so on, and within the
 #'   window `w` when one is given) and `e` is normal with mean 0 and
-#'   covariance from `sd` or `Sigma`. The points `u` are draws of the
-#'   homogeneous variety normal with scale `pilot_sd`, each moved to the
-#'   closest point on the variety; draws whose projection fails, as near
-#'   singular points, are replaced by further pilot runs, whose chains
-#'   continue the numbering in `.chain`. The window bounds `u`, not `x`.
-#'   Each `u` lies on the variety to within 1% of the noise's smallest
-#'   standard deviation; near a repeated factor the expanded polynomial
-#'   loses precision, and `rvnorm()` stops when it cannot locate the variety
-#'   that closely.
+#'   covariance from `sd` or `Sigma`. With `noise = "none"`, each draw is a
+#'   point `u` alone. The points `u` are draws of the homogeneous variety
+#'   normal with scale `pilot_sd`, each moved to the closest point on the
+#'   variety; draws whose projection fails, as near singular points, are
+#'   replaced by further pilot runs, whose chains continue the numbering in
+#'   `.chain`. The window bounds `u`, not `x`. Each `u` lies on the variety
+#'   to within 1% of the noise's smallest standard deviation, or with
+#'   `noise = "none"`, a tenth of `pilot_sd`; near a repeated factor the
+#'   expanded polynomial loses precision, and `rvnorm()` stops when it cannot
+#'   locate the variety that closely.
 #'
 #'   Uniform points need a variety of finite size: compact, or bounded by
 #'   the window `w`. On a component where `poly` has a factor such as
@@ -120,10 +125,11 @@
 #'   approximation is of order `pilot_sd^2` where the variety is smooth, and
 #'   isolated singular points, such as crossings, do not affect it. As with
 #'   codomain noise, chains do not cross between disconnected components, so
-#'   `rejection = TRUE` suits such varieties better. `"tibble"` output adds
-#'   the points `u` as `<var>_proj` columns; `"stanfit"` output and
-#'   `inc_warmup = TRUE` are not available. A given `seed` also seeds the
-#'   noise, without changing R's random number stream.
+#'   `rejection = TRUE` suits such varieties better. With
+#'   `noise = "domain"`, `"tibble"` output adds the points `u` as
+#'   `<var>_proj` columns. `"stanfit"` output and `inc_warmup = TRUE` are not
+#'   available. A given `seed` also seeds the noise and the correction for
+#'   repeated factors, without changing R's random number stream.
 #'
 #' @name rvnorm
 #' @return Either (1) a data frame whose rows are the individual draws from the
@@ -422,6 +428,10 @@
 #'   geom_point(size = .5) +
 #'   geom_point(aes(x_proj, y_proj), size = .5, color = "red") +
 #'   coord_equal()
+#'
+#' # no noise: the points on the ellipse alone
+#' samps <- rvnorm(2000, p, sd = .01, noise = "none")
+#' plot(samps, asp = 1)
 #' }
 #' @rdname rvnorm
 #' @export
@@ -430,7 +440,7 @@ rvnorm <- function(
   chains = 4L, warmup = max(500, ceiling(n / chains / 2)), inc_warmup = FALSE,
   thin = 1L, adapt_delta = .999, max_treedepth = 20L,
   verbose = FALSE, cores = min(chains, getOption("mc.cores", 1L)),
-  homo = TRUE, noise = c("codomain", "domain"), pilot_sd = NULL,
+  homo = TRUE, noise = c("codomain", "domain", "none"), pilot_sd = NULL,
   w, vars, numerator, denominator, refresh = 0L,
   code_only = FALSE, pre_compiled = TRUE, user_compiled = FALSE,
   show_messages = FALSE, seed = NULL, ...
@@ -508,17 +518,20 @@ rvnorm <- function(
     poly <- poly[[1]]
   }
 
-  if (noise == "domain") {
+  # noise = "none" gives points on the variety, and noise = "domain" adds
+  # noise to them
+  if (noise != "codomain") {
+    noise_arg <- paste0("`noise = \"", noise, "\"`")
     if (!homo) {
       stop(
-        "`homo` describes codomain noise; `noise = \"domain\"` takes its ",
+        "`homo` describes codomain noise; ", noise_arg, " takes its ",
         "points on the variety from the homogeneous variety normal.",
         call. = FALSE
       )
     }
     if (inc_warmup) {
       stop(
-        "`inc_warmup = TRUE` is not available with `noise = \"domain\"`: ",
+        "`inc_warmup = TRUE` is not available with ", noise_arg, ": ",
         "warmup draws do not follow the pilot distribution, so their ",
         "projections are not uniform on the variety.",
         call. = FALSE
@@ -526,7 +539,7 @@ rvnorm <- function(
     }
     if (output == "stanfit") {
       stop(
-        "`output = \"stanfit\"` is not available with `noise = \"domain\"`; ",
+        "`output = \"stanfit\"` is not available with ", noise_arg, "; ",
         "\"tibble\" output includes the points on the variety.",
         call. = FALSE
       )
@@ -548,7 +561,7 @@ rvnorm <- function(
       n = n, poly = poly, sd = if (missing(sd)) NULL else sd, Sigma = Sigma,
       pilot_sd = pilot_sd, output = output, rejection = rejection,
       seed = seed, vars = vars_arg, w = if (missing(w)) NULL else w,
-      code_only = code_only, pilot_args = pilot_args
+      code_only = code_only, pilot_args = pilot_args, noise = noise
     ))
   }
 

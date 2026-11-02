@@ -1,10 +1,11 @@
 # domain-noise draws for rvnorm(noise = "domain"): points approximately
 # uniform on the variety, plus multivariate normal noise in the space of the
-# variables. Split out from rvnorm.R, which dispatches here
+# variables. rvnorm(noise = "none") returns those points alone. Split out
+# from rvnorm.R, which dispatches here
 
 rvnorm_domain <- function(
     n, poly, sd, Sigma, pilot_sd, output, rejection, seed, vars, w,
-    code_only, pilot_args
+    code_only, pilot_args, noise = "domain"
   ) {
   if (!(is.mpoly(poly) || is.mpolyList(poly))) {
     stop(
@@ -16,14 +17,20 @@ rvnorm_domain <- function(
     stop("`poly` must contain at least one variable.", call. = FALSE)
   }
   sample_vars <- rvnorm_resolve_vars(vars, poly)
-  noise_cov <- rvnorm_domain_covariance(sd, Sigma, sample_vars)
-  if (is.null(pilot_sd)) {
-    # the projected pilot draws are uniform on the variety up to terms of
-    # order pilot_sd^2; a tenth of the noise scale makes those negligible
-    pilot_sd <- sqrt(mean(diag(noise_cov))) / 10
+  if (noise == "domain") {
+    noise_cov <- rvnorm_domain_covariance(sd, Sigma, sample_vars)
+    if (is.null(pilot_sd)) {
+      # the projected pilot draws are uniform on the variety up to terms of
+      # order pilot_sd^2; a tenth of the noise scale makes those negligible
+      pilot_sd <- sqrt(mean(diag(noise_cov))) / 10
+    }
+  } else {
+    # without noise, sd is the scale of the draws projected onto the variety
+    pilot_label <- if (is.null(pilot_sd)) "sd" else "pilot_sd"
+    pilot_sd <- rvnorm_none_scale(sd, Sigma, pilot_sd)
   }
   proj_vars <- paste0(sample_vars, "_proj")
-  if (output == "tibble" && any(proj_vars %in% sample_vars)) {
+  if (noise == "domain" && output == "tibble" && any(proj_vars %in% sample_vars)) {
     stop(
       "Variable names clash with the `<var>_proj` columns of the points on ",
       "the variety: ", paste(intersect(proj_vars, sample_vars), collapse = ", "),
@@ -48,15 +55,36 @@ rvnorm_domain <- function(
     return(rvnorm_domain_pilot(n, poly, pilot_sd, rejection, seed, pilot_args))
   }
 
-  # the latent points must lie on the variety to within 1% of the noise's
-  # smallest sd, or they would add noise of their own
-  noise_sd_min <- sqrt(min(eigen(noise_cov, symmetric = TRUE, only.values = TRUE)$values))
+  if (noise == "domain") {
+    # the latent points must lie on the variety to within 1% of the noise's
+    # smallest sd, or they would add noise of their own
+    noise_sd_min <- sqrt(min(eigen(noise_cov, symmetric = TRUE, only.values = TRUE)$values))
+    accuracy <- list(
+      value = 0.01 * noise_sd_min,
+      of = "1% of the noise's smallest sd",
+      remedy = "larger noise"
+    )
+  } else {
+    # without noise, to within a tenth of the draws' scale, or projecting
+    # them would do little
+    accuracy <- list(
+      value = 0.1 * pilot_sd,
+      of = paste0("a tenth of `", pilot_label, "`"),
+      remedy = paste0("a larger `", pilot_label, "`")
+    )
+  }
   draws <- rvnorm_with_seed(seed, {
+    # the points on the variety are the draws of noise = "none", and
+    # noise = "domain" adds its noise to them
     latent <- rvnorm_domain_latent(
       n, poly, sample_vars, pilot_sd, rejection, seed, pilot_args, window,
-      noise_sd_min
+      accuracy
     )
-    latent$x <- latent$points + rvnorm_gaussian_noise(n, noise_cov)
+    latent$x <- if (noise == "domain") {
+      latent$points + rvnorm_gaussian_noise(n, noise_cov)
+    } else {
+      latent$points
+    }
     latent
   })
 
@@ -65,9 +93,12 @@ rvnorm_domain <- function(
   if (output == "simple") {
     return(as.data.frame(x))
   }
-  latent <- draws$points
-  colnames(latent) <- proj_vars
-  out <- cbind(as.data.frame(x), as.data.frame(latent))
+  out <- as.data.frame(x)
+  if (noise == "domain") {
+    latent <- draws$points
+    colnames(latent) <- proj_vars
+    out <- cbind(out, as.data.frame(latent))
+  }
   if (!is.null(draws$index)) {
     out$.chain <- as.integer(draws$index[, ".chain"])
     out$.iteration <- as.integer(draws$index[, ".iteration"])
@@ -78,19 +109,19 @@ rvnorm_domain <- function(
 
 rvnorm_domain_latent <- function(
     n, poly, vars, pilot_sd, rejection, seed, pilot_args, window,
-    noise_sd_min = Inf
+    accuracy = list(value = Inf)
   ) {
   # n points nearly uniform on the variety, within the window if there is
   # one: pilot draws of the homogeneous variety normal, each moved to the
-  # closest point on the variety. Each point must be located to within 1%
-  # of noise_sd_min. Returns the points, the chain and iteration of their
-  # pilot draws (NULL for rejection pilots), and how many projections were
-  # tried and failed
+  # closest point on the variety. Each point must be located to within
+  # accuracy$value, which accuracy$of describes, and accuracy$remedy
+  # loosens. Returns the points, the chain and iteration of their pilot
+  # draws (NULL for rejection pilots), and how many projections were tried
+  # and failed
   points <- matrix(numeric(0), nrow = 0, ncol = length(vars))
   index <- NULL
   chains_used <- 0L
   degree <- max(mpoly::totaldeg(poly))
-  accuracy <- 0.01 * noise_sd_min
   n_projected <- 0L
   n_failed <- 0L
   n_off <- 0L
@@ -118,11 +149,11 @@ rvnorm_domain_latent <- function(
       stop(
         "At ", n_imprecise, " of ", n_accepted + n_imprecise, " pilot ",
         "draws, the projection locates the variety only to about ",
-        signif(stats::median(precision_missed), 2), ", not within 1% of the ",
-        "noise's smallest sd, ", signif(noise_sd_min, 2), ". Near a ",
-        "repeated factor, such as (x - 1)^3, the expanded polynomial loses ",
-        "precision. Use the polynomial without the repeated factor, or ",
-        "larger noise.",
+        signif(stats::median(precision_missed), 2), ", not within ",
+        signif(accuracy$value, 2), ", ", accuracy$of, ". Near a repeated ",
+        "factor, such as (x - 1)^3, the expanded polynomial loses precision. ",
+        "Use the polynomial without the repeated factor, or ",
+        accuracy$remedy, ".",
         call. = FALSE
       )
     }
@@ -169,7 +200,7 @@ rvnorm_domain_latent <- function(
       near <- distance <= 10 * pilot_sd
       n_stretched <- n_stretched + sum(proj$ok & near & multiplicity > 1.5)
     }
-    precise <- proj$ok & near & proj$precision <= accuracy
+    precise <- proj$ok & near & proj$precision <= accuracy$value
     n_imprecise <- n_imprecise + sum(proj$ok & near & !precise)
     precision_missed <- c(precision_missed, proj$precision[proj$ok & near & !precise])
     ok <- precise
@@ -314,6 +345,37 @@ rvnorm_domain_covariance <- function(sd, Sigma, vars) {
     stop("Length of `sd` must match the number of variables.", call. = FALSE)
   }
   diag(as.numeric(by_name(sd, "sd"))^2, nrow = n_vars)
+}
+
+rvnorm_none_scale <- function(sd, Sigma, pilot_sd) {
+  # the scale of the draws that rvnorm(noise = "none") projects onto the
+  # variety: pilot_sd if given, otherwise sd
+  if (!is.null(Sigma)) {
+    stop(
+      "`noise = \"none\"` adds no noise, so it takes no `Sigma`; `sd` is ",
+      "the scale of the draws it projects onto the variety.",
+      call. = FALSE
+    )
+  }
+  if (!is.null(sd)) {
+    rvnorm_check_positive_numeric(sd, "sd")
+    if (!rvnorm_is_scalar(sd)) {
+      stop(
+        "With `noise = \"none\"`, `sd` must be a single positive numeric: ",
+        "the scale of the draws projected onto the variety.",
+        call. = FALSE
+      )
+    }
+  }
+  if (!is.null(pilot_sd)) return(pilot_sd)
+  if (is.null(sd)) {
+    stop(
+      "`sd` must be supplied: with `noise = \"none\"`, it is the scale of ",
+      "the draws projected onto the variety.",
+      call. = FALSE
+    )
+  }
+  as.numeric(sd)
 }
 
 rvnorm_widen_window <- function(window, vars, poly_vars, margin) {
