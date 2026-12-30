@@ -38,14 +38,18 @@ You can install the development version of `vnorm` from GitHub with:
 
 ``` r
 if (!requireNamespace("devtools")) install.packages("devtools")
+install.packages("stanli",
+  repos = c("https://seantalts.r-universe.dev", "https://cloud.r-project.org")
+)
 devtools::install_github("dkahle/mpoly")
 devtools::install_github("dkahle/vnorm")
 ```
 
-`rvnorm()` uses Stan/HMC as the primary sampling backend, so you should install
-`cmdstanr` and CmdStan for normal package use. A rejection sampler interface is
-also available (`rejection = TRUE`) and can be useful for quick examples or
-simple low-dimensional cases.
+`rvnorm()` uses Stan/HMC as the primary sampling backend, through
+[`stanli`](https://github.com/seantalts/stanli), which runs Stan models without
+CmdStan or a C++ toolchain. A rejection sampler interface is also available
+(`rejection = TRUE`) and can be useful for quick examples or simple
+low-dimensional cases.
 
 ## Quick Start: Sample and Plot a Variety
 
@@ -73,8 +77,6 @@ ggplot(samps1, aes(x, y)) + geom_point(size = 0.4) +
 - `pdvnorm()` evaluates the pseudo-density (up to a normalizing constant).
 - `geom_variety()` plots real 1D varieties in 2D using `ggplot2`.
 - `project_onto_variety()` projects points onto a variety.
-- `compile_stan_code()` pre-compiles reusable Stan models for repeated sampling
-  with related polynomial forms.
 
 ### `rvnorm()`: the main sampling function
 
@@ -83,10 +85,6 @@ polynomial (`mpoly`) or a system of polynomials (`mpolyList`). It supports:
 
 - Stan/HMC sampling (default; best for most serious use)
 - rejection sampling (`rejection = TRUE`; good for quick examples and simple cases)
-- built-in pre-compiled Stan models (`pre_compiled = TRUE`) for common polynomial
-  structures
-- user pre-compiled Stan models (`user_compiled = TRUE`) for repeated sampling of
-  related polynomial forms
 
 Common arguments:
 
@@ -124,8 +122,8 @@ ggplot(samps2, aes(x, y)) +
 Additional common `rvnorm()` usage patterns:
 
 ```{r eval = FALSE}
-# use a packaged pre-compiled Stan model when available (small degree/variable cases)
-rvnorm(2000, mp("x^2 + y^2 + z^2 - 1"), sd = 0.1, pre_compiled = TRUE)
+# a surface in three variables
+rvnorm(2000, mp("x^2 + y^2 + z^2 - 1"), sd = 0.1)
 
 # unbounded varieties typically need a window parameter w
 rvnorm(2000, mp("x y - 1"), sd = 0.1, w = 2, output = "tibble")
@@ -435,21 +433,6 @@ connected black path is the homotopy projection path from the same starting
 point, and the open circles show the successive iterates. The adaptive method is
 the default because it typically reaches the variety in fewer steps while
 maintaining the error tolerance.
-
-## Pre-compiled Models
-
-`vnorm` includes pre-compiled Stan models for common polynomial structures (up to
-three variables and total degree at most three). For repeated work with a custom
-polynomial form, use `compile_stan_code()` once and then call `rvnorm()` with
-`user_compiled = TRUE` on related polynomials with different coefficients.
-
-```{r eval = FALSE}
-p_template <- mp("x^4 + y^4 - 1")
-compile_stan_code(poly = p_template)
-
-p_new <- mp("2 x^4 + 3 y^4 - 1")
-samps_new <- rvnorm(1000, poly = p_new, sd = 0.1, user_compiled = TRUE)
-```
 
 ## Learn More
 
