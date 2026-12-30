@@ -173,12 +173,14 @@ pdvnorm(x1, p4, Sigma = diag(c(1, 4)))
 
 `geom_variety()` supports both single-polynomial (`mpoly`) and
 multi-polynomial (`mpolyList`) inputs and works with standard ggplot2
-themes/scales. It now defaults to a `201 x 201` contouring grid and
-`projection = "auto"`, which projects extracted contours back onto
-`poly = 0` whenever a shift is used, when the plotting grid has no
-strict sign change, or when the raw contour drifts noticeably off the
-zero set. Use `projection = "off"` to inspect the raw shifted level set
-directly, or `projection = "on"` to always project.
+themes/scales. It traces varieties with
+[`isobandf`](https://github.com/dkahle/isobandf), which searches the
+window for sign changes (at least as finely as a `201 x 201` grid, by
+default) and then follows each curve on a finer mesh. With the default
+`projection = "auto"`, traced contours are projected back onto
+`poly = 0` whenever a shift is used or the raw contour is noticeably off
+the zero set. Use `projection = "off"` to inspect the raw shifted level
+set directly, or `projection = "on"` to always project.
 
 ``` r
 p5 <- mp("(x^2 + y^2)^2 - 2 (x^2 - y^2)")
