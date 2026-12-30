@@ -61,7 +61,8 @@ space of the variables: a scalar variance, a vector of variances, or a
 covariance matrix over the variables in \code{vars}, in sorted order unless
 its entries are named. \code{noise = "none"} takes no \code{Sigma}.}
 
-\item{rejection}{If \code{TRUE}, rejection sampling is used.}
+\item{rejection}{If \code{TRUE}, rejection sampling is used, which does not need
+Stan.}
 
 \item{chains}{The number of Markov chains to run.}
 
@@ -127,7 +128,7 @@ random number generator, so \code{set.seed()} also makes runs reproducible.
 Draws for a given seed can change with the version of stanli.}
 
 \item{...}{Additional arguments passed to the \verb{$sample()} method of
-\code{\link[stanli:cstan_model]{stanli::cstan_model()}}, such as \code{init}, \code{metric}, or \code{step_size}.}
+\code{stanli::cstan_model()}, such as \code{init}, \code{metric}, or \code{step_size}.}
 }
 \value{
 Either (1) a data frame whose rows are the individual draws from the
@@ -135,7 +136,7 @@ distribution, (2) a \link[tibble:tbl_df-class]{tbl_df} object with the draws alo
 additional information (with \code{noise = "domain"}, the points on the
 variety as \verb{<var>_proj} columns), or (3) stanli's fit object, a
 \code{stanli_cstanfit} with methods such as \verb{$draws()} and \verb{$summary()} (see
-\code{\link[stanli:as_cstanfit]{stanli::as_cstanfit()}}).
+\code{stanli::as_cstanfit()}).
 }
 \description{
 Random generation for the variety normal distribution with mean defined by
@@ -143,6 +144,9 @@ Random generation for the variety normal distribution with mean defined by
 for caveats.
 }
 \details{
+Unless \code{rejection = TRUE}, sampling uses Stan through the stanli
+package, which is not on CRAN; \code{\link[=install_stanli]{install_stanli()}} installs it.
+
 Variable columns in \code{"simple"} and \code{"tibble"} output appear in
 sorted variable order (\code{sort(vars)}), regardless of the order in which
 variables appear in the polynomial's terms.

@@ -23,10 +23,10 @@ Imports:
     jsonlite,
     mpoly,
     posterior,
-    stanli (>= 0.47.0),
     dplyr,
     scales
 Suggests:
+    stanli (>= 0.47.0),
     testthat (>= 3.0.0),
     withr,
     vdiffr,

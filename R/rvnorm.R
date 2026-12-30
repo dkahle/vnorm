@@ -26,7 +26,8 @@
 #'   covariance matrix over the variables in `vars`, in sorted order unless
 #'   its entries are named. `noise = "none"` takes no `Sigma`.
 #' @param output One of `"simple"`, `"tibble"`, or `"stanfit"`.
-#' @param rejection If `TRUE`, rejection sampling is used.
+#' @param rejection If `TRUE`, rejection sampling is used, which does not need
+#'   Stan.
 #' @param chains The number of Markov chains to run.
 #' @param cores The number of chains to run in parallel.
 #' @param warmup Number of warmup iterations per chain. By default this is
@@ -69,13 +70,16 @@
 #'   progress; 0 or less reports none.
 #' @param code_only If `TRUE`, only formulate and return Stan code.
 #' @param ... Additional arguments passed to the `$sample()` method of
-#'   [stanli::cstan_model()], such as `init`, `metric`, or `step_size`.
+#'   `stanli::cstan_model()`, such as `init`, `metric`, or `step_size`.
 #' @param show_messages If `TRUE`, Stan sampler messages are shown.
 #' @param seed Optional integer seed, from 0 to `2^31 - 1`, passed to Stan's
 #'   sampler for reproducibility. When `seed` is `NULL`, one is drawn from R's
 #'   random number generator, so `set.seed()` also makes runs reproducible.
 #'   Draws for a given seed can change with the version of stanli.
-#' @details Variable columns in `"simple"` and `"tibble"` output appear in
+#' @details Unless `rejection = TRUE`, sampling uses Stan through the stanli
+#'   package, which is not on CRAN; [install_stanli()] installs it.
+#'
+#'   Variable columns in `"simple"` and `"tibble"` output appear in
 #'   sorted variable order (`sort(vars)`), regardless of the order in which
 #'   variables appear in the polynomial's terms.
 #'
@@ -134,7 +138,7 @@
 #'   additional information (with `noise = "domain"`, the points on the
 #'   variety as `<var>_proj` columns), or (3) stanli's fit object, a
 #'   `stanli_cstanfit` with methods such as `$draws()` and `$summary()` (see
-#'   [stanli::as_cstanfit()]).
+#'   `stanli::as_cstanfit()`).
 #' @examples
 #'
 #'
@@ -673,7 +677,7 @@ rvnorm <- function(
     seed = seed,
     ...
   )
-  samps <- do.call(cstan_model(stan_code)$sample, sample_args)
+  samps <- do.call(stan_model(stan_code)$sample, sample_args)
   # the program's names for the variables
   stan_vars <- stan_var_names(sample_vars)
 

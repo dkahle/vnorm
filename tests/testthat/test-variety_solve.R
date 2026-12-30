@@ -176,7 +176,7 @@ test_that("variety_solve reads variables the program renames", {
 })
 
 test_that("variety_solve solves with stanli", {
-  if (!stanli::stanli_available()) skip("stanli's runtime is not available")
+  skip_if_no_stanli()
   out <- variety_solve(mp(c("x + y - 3", "x - y - 1")), n = 4000, sd = 0.01, sig_digit = 2, seed = 1)
   expect_equal(out, c(x = 2, y = 1), tolerance = 0.01)
 })

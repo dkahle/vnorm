@@ -1,7 +1,3 @@
-skip_if_no_stanli <- function() {
-  if (!stanli::stanli_available()) skip("stanli's runtime is not available")
-}
-
 near_circle <- function(n, chains = 2L, sd = 0.01, seed = 1L, z = NULL) {
   # pilot-like draws near the unit circle, n / chains per chain
   withr::with_seed(seed, {
@@ -679,7 +675,7 @@ test_that("rvnorm(noise = \"domain\") and (noise = \"none\") pass the pilot's sc
   draws <- near_circle(200)
   capture <- new.env(parent = emptyenv())
   testthat::local_mocked_bindings(
-    cstan_model = function(code) {
+    stan_model = function(code) {
       capture$code <- code
       list(sample = function(...) {
         capture$args <- list(...)

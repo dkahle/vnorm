@@ -223,3 +223,22 @@ test_that("restore_var_names undoes stan_var_names", {
     out, data.frame(lp__ = 1, g = 2, g_v = 3, x = 4, dgg = 6, dgg_v = 7, dgx = 8)
   )
 })
+
+test_that("stan_reserved_words are the names Stan's parser refuses", {
+  skip_if_no_stanli()
+  accepts <- function(name) {
+    code <- paste0("parameters {real ", name, ";}")
+    tryCatch(isTRUE(stanli::stanli_check_syntax(code)), error = function(e) FALSE)
+  }
+  expect_false(any(vapply(stan_reserved_words, accepts, logical(1))))
+  expect_false(accepts("x__"))
+  # Stan's other words, and C++'s, are free
+  free <- c(
+    "T", "truncate", "include", "not", "and", "or", "xor", "class", "double",
+    "float", "char", "bool", "const", "new", "delete", "this", "using",
+    "namespace", "template", "switch", "case", "do", "goto", "long", "short",
+    "union", "std", "e", "pi", "log", "exp", "normal", "beta", "gamma", "x_1"
+  )
+  expect_true(all(vapply(free, accepts, logical(1))))
+  expect_identical(unname(stan_var_names(free)), free)
+})

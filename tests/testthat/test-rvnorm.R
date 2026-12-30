@@ -1,7 +1,3 @@
-skip_if_no_stanli <- function() {
-  if (!stanli::stanli_available()) skip("stanli's runtime is not available")
-}
-
 fake_fit <- function(draws_df) {
   structure(
     list(draws = function(format = "draws_df", inc_warmup = FALSE) draws_df),
@@ -234,7 +230,7 @@ test_that("rvnorm() samples extra variables in `vars` with generated code", {
       capture$vars <- vars
       "fake_stan_code"
     },
-    cstan_model = function(...) fake_model(draws_df),
+    stan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -327,7 +323,7 @@ test_that("rvnorm() computes refresh from n when verbose=TRUE and refresh is def
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -355,7 +351,7 @@ test_that("rvnorm() preserves user-supplied refresh value", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -463,7 +459,7 @@ test_that("rvnorm() returns all draws when inc_warmup = TRUE", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) list(sample = function(...) warmup_fit),
+    stan_model = function(...) list(sample = function(...) warmup_fit),
     .package = "vnorm"
   )
 
@@ -539,7 +535,7 @@ test_that("rvnorm() seed parameter is forwarded to Stan sampler", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -559,7 +555,7 @@ test_that("rvnorm() thin parameter is forwarded to Stan sampler", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -581,7 +577,7 @@ test_that("rvnorm() extra ... args are forwarded to Stan sampler", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -601,7 +597,7 @@ test_that("rvnorm() forwards sampler control defaults and overrides", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -630,7 +626,7 @@ test_that("rvnorm() default warmup scales with per-chain draws", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -650,7 +646,7 @@ test_that("rvnorm() show_messages parameter is forwarded", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -668,7 +664,7 @@ test_that("rvnorm() handles character poly input through sampling path", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df),
+    stan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -688,7 +684,7 @@ test_that("rvnorm() homo=FALSE through sampling path", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df),
+    stan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -709,7 +705,7 @@ test_that("rvnorm() rejects dependent equations before building Stan models", {
   )
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df),
+    stan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -749,7 +745,7 @@ test_that("rvnorm() rejects dependent equations before building Stan models", {
   q <- 1e-20 * structure(lapply(xs, function(x) s + 1e-8 * x), class = "mpolyList")
   draws5 <- data.frame(lp__ = c(-1, -2), matrix(0.1, 2, 5, dimnames = list(NULL, vars)))
   testthat::local_mocked_bindings(
-    cstan_model = function(...) fake_model(draws5),
+    stan_model = function(...) fake_model(draws5),
     .package = "vnorm"
   )
   out <- rvnorm(2, q, sd = 0.1, chains = 1, cores = 1)
@@ -764,7 +760,7 @@ test_that("rvnorm() full non-diagonal Sigma passed to Stan data", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -787,7 +783,7 @@ test_that("rvnorm() n < chains edge case sets iter_sampling to 1", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -806,7 +802,7 @@ test_that("rvnorm() Sigma as diagonal vector is converted to matrix", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -867,7 +863,7 @@ test_that("tibble output moves lp__ to the last column by name", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "// stan code",
-    cstan_model = function(...) fake_model(draws_df),
+    stan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -890,7 +886,7 @@ test_that("Stan-path output columns follow sorted variable order", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "// stan code",
-    cstan_model = function(...) fake_model(draws_df),
+    stan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -912,7 +908,7 @@ test_that("rvnorm() turns off reports for a negative refresh", {
   capture <- new.env(parent = emptyenv())
   draws_df <- data.frame(lp__ = c(-1, -2), x = c(0.1, 0.2), check.names = FALSE)
   testthat::local_mocked_bindings(
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
   rvnorm(2, mp("x"), sd = 0.1, refresh = -1, chains = 1, cores = 1)
@@ -951,7 +947,7 @@ test_that("rvnorm() passes the scale to stanli exactly", {
   capture <- new.env(parent = emptyenv())
   draws_df <- data.frame(lp__ = c(-1, -2), x = c(0.1, 0.2), check.names = FALSE)
   testthat::local_mocked_bindings(
-    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    stan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
   rvnorm(2, mp("x"), sd = 1 / 3, chains = 1, cores = 1)

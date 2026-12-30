@@ -149,11 +149,11 @@ stan_parameters <- function(vars, stan_vars, w) {
 
 stan_var_names <- function(vars) {
   # the names generated programs give the variables, named by variable: their
-  # own, with "_v" appended when Stan cannot declare it, as data, or the
-  # program uses it itself, as g
+  # own, with "_v" appended when Stan reserves it, as data, or the program
+  # uses it itself, as g
   out <- vars
-  undeclarable <- !stan_declares(out)
-  out[undeclarable] <- paste0(out[undeclarable], "_v")
+  reserved <- out %in% stan_reserved_words | endsWith(out, "__")
+  out[reserved] <- paste0(out[reserved], "_v")
   repeat {
     used <- c(
       "g", "ndg", "J", "si", "sqrt", "normal_lpdf", "multi_normal_lpdf",
@@ -165,16 +165,22 @@ stan_var_names <- function(vars) {
   }
 }
 
-stan_declares <- function(names) {
-  # whether Stan accepts each name as a variable's. Asking its parser spares
-  # a list of reserved words that would have to follow Stan's versions
-  accepts <- function(x) {
-    code <- paste0("parameters {", paste0("real ", x, ";", collapse = " "), "}")
-    tryCatch(isTRUE(stanli::stanli_check_syntax(code)), error = function(e) FALSE)
-  }
-  if (accepts(names)) return(rep(TRUE, length(names)))
-  vapply(names, accepts, logical(1), USE.NAMES = FALSE)
-}
+# words Stan does not accept as a variable's name, as of stanli 0.47.0; a
+# test compares them with its parser. Stan also refuses names that end in two
+# underscores
+stan_reserved_words <- c(
+  "array", "auto", "break", "cholesky_factor_corr", "cholesky_factor_cov",
+  "column_stochastic_matrix", "complex", "complex_matrix",
+  "complex_row_vector", "complex_vector", "continue", "corr_matrix",
+  "cov_matrix", "data", "else", "export", "extern", "false", "fatal_error",
+  "for", "functions", "generated", "if", "in", "int", "jacobian", "lower",
+  "matrix", "model", "multiplier", "offset", "ordered", "parameters",
+  "positive_ordered", "print", "profile", "quantities", "real", "reject",
+  "repeat", "return", "row_stochastic_matrix", "row_vector", "simplex",
+  "static", "struct", "sum_to_zero_matrix", "sum_to_zero_vector", "target",
+  "then", "transformed", "true", "tuple", "typedef", "unit_vector", "until",
+  "upper", "var", "vector", "void", "while"
+)
 
 restore_var_names <- function(df, stan_vars) {
   # undo stan_var_names() in a data frame of draws, for the variables and the
