@@ -141,13 +141,8 @@ supports scalar `sd`):
 ``` r
 set.seed(1)
 p3 <- mp(c("x^2 + y^2 - 1", "x y - 0.25"))
-samps3 <- rvnorm(
-  2000,
-  poly = p3,
-  sd = 0.1,
-  rejection = TRUE,
-  w = 1.5,
-  output = "tibble"
+samps3 <- rvnorm(2000, poly = p3, sd = 0.1, output = "tibble",
+  rejection = TRUE, w = 1.5
 )
 
 ggplot(samps3, aes(x, y)) +
