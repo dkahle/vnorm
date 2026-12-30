@@ -141,15 +141,39 @@ for the same seed, in 23.5 s and 2.8 s.
 **Reproducibility.** `set.seed()` and `seed` both reproduce runs, an explicit
 `seed` leaves R's stream alone, and 8 cores give the same draws as 1.
 
+**QuickJSR (found after merging).** stanli compiles models with V8 where it is
+installed, and otherwise with QuickJSR. This machine has V8, so the runs above
+used it. `R CMD check` hides V8, and with its tests on, it crashed R in
+QuickJSR 1.10.0 (the earlier checks used `--no-tests`). With stanli alone:
+
+| Engine | Result |
+|---|---|
+| V8 8.2.0 | 5 of 5 processes compiled and sampled 15 of 15 models |
+| QuickJSR 1.10.0 (installed, and built from source) | 9 of 9 processes failed on the first model: "Ill-formed program" for a valid model, or a crash |
+| QuickJSR 1.11.0 (CRAN binary, and built from source) | 6 of 6 processes compiled and sampled 15 of 15 models |
+
+253 more models through `rvnorm()` on 1.11.0 ran without a failure. QuickJSR
+1.8.1 and 1.9.0 do not build under R 4.6 and were not tested. stanli 0.47.0
+accepts 1.8.1 and later, and `install.packages("stanli")` keeps an old copy, so:
+
+- `install_stanli()` also updates a QuickJSR older than 1.11.0;
+- `rvnorm()` stops with a message if it would compile with an older one;
+- `DESCRIPTION` suggests `QuickJSR (>= 1.11.0)`.
+
+Real runs of `install_stanli()` on libraries holding 1.10.0, with and without
+stanli, updated it and then sampled. `R CMD check --as-cran` with tests: OK with
+1.11.0 (871 expectations, no skips), and OK with 1.10.0 (825, with the 13 tests
+that sample skipped). Worth reporting to stanli, which could require 1.11.0.
+
 ## 4. Open items
 
-- **Merging** waits until the branch has proved stable. stanli is young (0.47.0)
-  and moves quickly, and it has one maintainer.
+- **Merged** into `main` on 2026-12-30, before `isobandf`; the version is now
+  1.0.0. stanli is young (0.47.0) and moves quickly, and it has one maintainer.
 - **CRAN submission.** Expect a NOTE that stanli is not in a mainstream
   repository. The tests take about 140 s in total without stanli, half of it in
   the slowest fifth of `test-rvnorm-domain.R`; CRAN will want less, so skip the
   slow ones there.
-- **`docs/`** (the pkgdown site) still describes CmdStan. Rebuild it on merging.
-- **README figures** still come from CmdStan draws. Re-knit on merging.
+- **`docs/`** (the pkgdown site) still describes CmdStan. Rebuild it.
+- **README figures** still come from CmdStan draws. Re-knit them.
 - **CI** has not run with these changes; it runs on pushes to `main` and on
   pull requests.
