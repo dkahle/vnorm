@@ -174,7 +174,7 @@ test_that("create_stan_code samples extra variables in `vars` outside J", {
     mp("x^2 - 1"), sd = 0.1, n_eqs = 1L, w = 2, homo = TRUE, vars = c("x", "z")
   )
   expect_match(code1, "real<lower=-2,upper=2> z;", fixed = TRUE)
-  expect_match(code1, "real ndg = sqrt(4*x^2);", fixed = TRUE)
+  expect_match(code1, "real dgx = 2*x;\n  real ndg = sqrt(dgx^2);", fixed = TRUE)
 })
 
 test_that("create_stan_code w as named list for multivariate case", {
@@ -183,4 +183,43 @@ test_that("create_stan_code w as named list for multivariate case", {
   code <- create_stan_code(p, sd = 0.1, n_eqs = 2L, w = w, homo = TRUE)
   expect_match(code, "real<lower=-2,upper=2> x;")
   expect_match(code, "real y;")
+})
+
+test_that("create_stan_code computes the gradient's norm from evaluated partials", {
+  # expanded, |grad g|^2 of (x - 1)^3 is 9 (x - 1)^4, whose terms cancel to
+  # rounding error, sometimes below 0, near its root
+  code <- create_stan_code(mp("(x - 1)^3"), sd = 0.1, n_eqs = 1L, homo = TRUE)
+  expect_match(code, "real dgx = 3*x^2-6*x+3;", fixed = TRUE)
+  expect_match(code, "real ndg = sqrt(dgx^2);", fixed = TRUE)
+})
+
+test_that("stan_var_names renames what Stan or the program cannot use", {
+  expect_identical(stan_var_names(c("x", "y")), c(x = "x", y = "y"))
+  # reserved by Stan
+  expect_identical(
+    stan_var_names(c("data", "int", "lower", "x__")),
+    c(data = "data_v", int = "int_v", lower = "lower_v", x__ = "x___v")
+  )
+  # used by the program
+  expect_identical(
+    stan_var_names(c("g", "ndg", "J", "si", "sqrt")),
+    c(g = "g_v", ndg = "ndg_v", J = "J_v", si = "si_v", sqrt = "sqrt_v")
+  )
+  # dgx is the partial in x; without x it is free
+  expect_identical(stan_var_names(c("dgx", "x")), c(dgx = "dgx_v", x = "x"))
+  expect_identical(stan_var_names(c("dgx", "y")), c(dgx = "dgx", y = "y"))
+  # new names must not collide either
+  out <- stan_var_names(c("g", "g_v", "g_v_v"))
+  expect_false(anyDuplicated(out) > 0 || "g" %in% out)
+})
+
+test_that("restore_var_names undoes stan_var_names", {
+  stan_vars <- stan_var_names(c("g", "g_v", "x"))
+  df <- data.frame(1, 2, 3, 4, 5, 6, 7, 8)
+  names(df) <- c("lp__", stan_vars, "g", paste0("dg", stan_vars))
+  out <- restore_var_names(df, stan_vars)
+  # the program's g gives way to the variable g
+  expect_identical(
+    out, data.frame(lp__ = 1, g = 2, g_v = 3, x = 4, dgg = 6, dgg_v = 7, dgx = 8)
+  )
 })

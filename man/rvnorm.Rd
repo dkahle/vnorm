@@ -28,8 +28,8 @@ rvnorm(
   denominator,
   refresh = 0L,
   code_only = FALSE,
-  pre_compiled = TRUE,
-  user_compiled = FALSE,
+  pre_compiled,
+  user_compiled,
   show_messages = FALSE,
   seed = NULL,
   ...
@@ -73,17 +73,16 @@ conservative and scales with the number of post-warmup draws per chain.}
 \item{inc_warmup}{If \code{TRUE}, the MCMC warmup steps are included in the
 output.}
 
-\item{thin}{Thinning interval passed to CmdStan. Sampling runs \code{thin} times
+\item{thin}{Thinning interval passed to Stan. Sampling runs \code{thin} times
 as many iterations, so \code{n} draws are still returned.}
 
-\item{adapt_delta, max_treedepth}{Conservative CmdStan sampling defaults.
+\item{adapt_delta, max_treedepth}{Conservative Stan sampling defaults.
 Pass smaller values only when you are comfortable with the resulting
 diagnostics.}
 
 \item{verbose}{If \code{TRUE}, print additional progress messages.}
 
-\item{cores}{The number of chains to run in parallel (CmdStan's
-\code{parallel_chains}).}
+\item{cores}{The number of chains to run in parallel.}
 
 \item{homo}{If \code{TRUE}, sampling is from a homoskedastic variety normal
 distribution.}
@@ -117,36 +116,31 @@ those, and they are sampled uniformly within it.}
 \item{numerator, denominator}{Character scalars containing printed numerator
 and denominator forms.}
 
-\item{refresh}{CmdStan's \code{refresh}, which governs how often sampling
-progress is reported.}
+\item{refresh}{How many iterations pass between reports of sampling
+progress; 0 or less reports none.}
 
 \item{code_only}{If \code{TRUE}, only formulate and return Stan code.}
 
-\item{pre_compiled}{If \code{TRUE} (the default), sample with a Stan model
-compiled when vnorm was installed whenever one covers the request: a
-single polynomial in at most three variables (counting \code{vars}) of total
-degree at most three, with no window or the same window \verb{(-a, a)} on
-every variable. Other requests, and installations without these models,
-compile a model for \code{poly}.}
-
-\item{user_compiled}{If \code{TRUE}, use a user-compiled Stan program produced by
-\code{\link[=compile_stan_code]{compile_stan_code()}}. Defaults to \code{FALSE}.}
+\item{pre_compiled, user_compiled}{Deprecated and ignored: every model now
+starts sampling without being compiled.}
 
 \item{show_messages}{If \code{TRUE}, Stan sampler messages are shown.}
 
-\item{seed}{Optional integer seed passed to CmdStan's sampler for
-reproducibility. When \code{seed} is \code{NULL}, cmdstanr draws one from R's
-random number generator, so \code{set.seed()} also makes runs reproducible.}
+\item{seed}{Optional integer seed, from 0 to \code{2^31 - 1}, passed to Stan's
+sampler for reproducibility. When \code{seed} is \code{NULL}, one is drawn from R's
+random number generator, so \code{set.seed()} also makes runs reproducible.
+Draws for a given seed can change with the version of stanli.}
 
-\item{...}{Additional arguments passed to the CmdStan model's \verb{$sample()}
-method.}
+\item{...}{Additional arguments passed to the \verb{$sample()} method of
+\code{\link[stanli:cstan_model]{stanli::cstan_model()}}, such as \code{init}, \code{metric}, or \code{step_size}.}
 }
 \value{
 Either (1) a data frame whose rows are the individual draws from the
 distribution, (2) a \link[tibble:tbl_df-class]{tbl_df} object with the draws along with
 additional information (with \code{noise = "domain"}, the points on the
-variety as \verb{<var>_proj} columns), or (3) an object of class
-\code{CmdStanMCMC}.
+variety as \verb{<var>_proj} columns), or (3) stanli's fit object, a
+\code{stanli_cstanfit} with methods such as \verb{$draws()} and \verb{$summary()} (see
+\code{\link[stanli:as_cstanfit]{stanli::as_cstanfit()}}).
 }
 \description{
 Random generation for the variety normal distribution with mean defined by
@@ -201,6 +195,11 @@ codomain noise, chains do not cross between disconnected components, so
 \verb{<var>_proj} columns. \code{"stanfit"} output and \code{inc_warmup = TRUE} are not
 available. A given \code{seed} also seeds the noise and the correction for
 repeated factors, without changing R's random number stream.
+
+Stan programs use the variables' own names, except for names that Stan
+reserves, such as \code{data}, or that the program uses itself, such as \code{g}.
+Those get the suffix \verb{_v}, which only \code{code_only = TRUE} and
+\code{output = "stanfit"} show.
 }
 \examples{
 

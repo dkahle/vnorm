@@ -5,44 +5,27 @@ create_stan_code <- function(poly, sd, n_eqs, w, homo, vars) {
   if (n_eqs == 1L) {
     if (!is.mpoly(poly)) poly <- mp(poly)
     if (missing(vars)) vars <- mpoly::vars(poly)
-    # the gradient runs over the variables poly involves; any others in
-    # `vars` add nothing to it
-    n_vars <- length(mpoly::vars(poly))
+    stan_vars <- stan_var_names(vars)
     poly <- reorder(poly, varorder = sort(vars))
 
-    g_string <- stan_poly_expr(poly)
-    if (homo) {
-      grad <- if (n_vars > 1) {
-        deriv(poly, var = mpoly::vars(poly))
-      } else {
-        gradient(poly)
-      }
-
-      # squared gradient norm for homoskedastic normalization
-      ndg_sq <- if (n_vars >1)  Reduce(`+`, grad ^ 2) else grad^2
-      ndg_string <- glue::glue("sqrt({stan_poly_expr(ndg_sq)})")
+    g_string <- stan_poly_expr(poly, stan_vars)
+    # the gradient runs over the variables poly involves; any others in
+    # `vars` add nothing to it. Its norm comes from the evaluated partials:
+    # the expanded polynomial |grad g|^2 cancels near singular points, where
+    # it can round below 0
+    grad_vars <- sort(mpoly::vars(poly))
+    grad <- gradient_mpolylist(poly, grad_vars)
+    dg_names <- paste0("dg", stan_vars[grad_vars])
+    dg_string <- paste0(
+      "real ", dg_names, " = ", vapply(grad, stan_poly_expr, character(1), stan_vars), ";",
+      collapse = "\n  "
+    )
+    ndg_string <- if (homo) {
+      paste0("sqrt(", paste0(dg_names, "^2", collapse = "+"), ")")
     } else {
-      ndg_string <- "1"
+      "1"
     }
-
-    if (missing(w)) {
-      parms <- glue::glue("real {vars};")
-      parms <- paste(parms, collapse = "\n  ")
-    } else if (is.numeric(w) && length(w) == 1L) {
-      parms <- glue::glue("real<lower={stan_real(-w)},upper={stan_real(w)}> {vars};")
-      parms <- paste(parms, collapse = "\n  ")
-    } else {
-      parms <- sapply(seq_along(vars), function(i) {
-        if (vars[i] %in% names(w)) {
-          glue::glue(
-            "real<lower={stan_real(w[[vars[i]]][1])},upper={stan_real(w[[vars[i]]][2])}> {vars[i]};"
-          )
-        } else {
-          glue::glue("real {vars[i]};")
-        }
-      })
-      parms <- paste(parms, collapse = "\n  ")
-    }
+    parms <- stan_parameters(vars, stan_vars, if (!missing(w)) w)
 
     stan_code <- glue::glue(
       "
@@ -56,6 +39,7 @@ parameters {{
 
 transformed parameters {{
   real g = {g_string};
+  {dg_string}
   real ndg = {ndg_string};
 }}
 
@@ -73,7 +57,10 @@ model {{
     # parameters for every sampled variable; those the equations do not
     # involve stay out of J
     if (missing(vars)) vars <- poly_vars
-    printed_polys <- paste(vapply(poly, stan_poly_expr, character(1)), collapse = ", ")
+    stan_vars <- stan_var_names(vars)
+    printed_polys <- paste(
+      vapply(poly, stan_poly_expr, character(1), stan_vars), collapse = ", "
+    )
 
     target_dim <- if (homo) n_vars else n_eqs
     data_string <- if (length(sd) == 1) {
@@ -98,7 +85,7 @@ model {{
       printed_jac <- array("", dim = c(n_eqs, n_vars))
       for (i in seq_len(n_eqs)) {
         for (j in seq_len(n_vars)) {
-          printed_jac[i, j] <- stan_poly_expr(deriv(poly[[i]], poly_vars[j]))
+          printed_jac[i, j] <- stan_poly_expr(deriv(poly[[i]], poly_vars[j]), stan_vars)
         }
       }
 
@@ -117,26 +104,7 @@ model {{
       }
     }
 
-    if (missing(w)) {
-      parms <- paste(sprintf("real %s;", vars), collapse = "\n  ")
-    } else if (is.numeric(w) && length(w) == 1L) {
-      parms <- glue::glue("real<lower={stan_real(-w)},upper={stan_real(w)}> {vars};")
-      parms <- paste(parms, collapse = "\n  ")
-    } else {
-      parms <- sapply(seq_along(vars), function(i) {
-        if (vars[i] %in% names(w)) {
-          sprintf(
-            "real<lower=%s,upper=%s> %s;",
-            stan_real(w[[vars[i]]][1]),
-            stan_real(w[[vars[i]]][2]),
-            vars[i]
-          )
-        } else {
-          sprintf("real %s;", vars[i])
-        }
-      })
-      parms <- paste(parms, collapse = "\n  ")
-    }
+    parms <- stan_parameters(vars, stan_vars, if (!missing(w)) w)
     transformed_parameters <- if (homo) {
       glue::glue(
         "  vector[{n_eqs}] g = [{printed_polys}]';
@@ -168,6 +136,59 @@ model {{
   stan_real_literals(stan_code)
 }
 
+stan_parameters <- function(vars, stan_vars, w) {
+  # declarations of the sampled variables, within the window w if there is
+  # one: a scalar for the box (-w, w), or a list of bounds by variable
+  bounds <- vapply(vars, function(var) {
+    b <- if (is.numeric(w)) c(-w, w) else w[[var]]
+    if (is.null(b)) return("")
+    paste0("<lower=", stan_real(b[1]), ",upper=", stan_real(b[2]), ">")
+  }, character(1))
+  paste0("real", bounds, " ", stan_vars[vars], ";", collapse = "\n  ")
+}
+
+stan_var_names <- function(vars) {
+  # the names generated programs give the variables, named by variable: their
+  # own, with "_v" appended when Stan cannot declare it, as data, or the
+  # program uses it itself, as g
+  out <- vars
+  undeclarable <- !stan_declares(out)
+  out[undeclarable] <- paste0(out[undeclarable], "_v")
+  repeat {
+    used <- c(
+      "g", "ndg", "J", "si", "sqrt", "normal_lpdf", "multi_normal_lpdf",
+      paste0("dg", out)
+    )
+    clash <- out %in% used | duplicated(out)
+    if (!any(clash)) return(stats::setNames(out, vars))
+    out[clash] <- paste0(out[clash], "_v")
+  }
+}
+
+stan_declares <- function(names) {
+  # whether Stan accepts each name as a variable's. Asking its parser spares
+  # a list of reserved words that would have to follow Stan's versions
+  accepts <- function(x) {
+    code <- paste0("parameters {", paste0("real ", x, ";", collapse = " "), "}")
+    tryCatch(isTRUE(stanli::stanli_check_syntax(code)), error = function(e) FALSE)
+  }
+  if (accepts(names)) return(rep(TRUE, length(names)))
+  vapply(names, accepts, logical(1), USE.NAMES = FALSE)
+}
+
+restore_var_names <- function(df, stan_vars) {
+  # undo stan_var_names() in a data frame of draws, for the variables and the
+  # partials dg<var>. A quantity of the program that shares a variable's name,
+  # as g, gives way to the variable
+  vars <- names(stan_vars)
+  i <- match(names(df), c(stan_vars, paste0("dg", stan_vars)))
+  restored <- ifelse(is.na(i), names(df), c(vars, paste0("dg", vars))[i])
+  keep <- names(df) %in% stan_vars | !restored %in% vars
+  df <- df[, keep, drop = FALSE]
+  names(df) <- restored[keep]
+  df
+}
+
 stan_real_literals <- function(code) {
   # Stan integers are 32-bit, so integer-valued coefficients printed without a
   # decimal point fail to compile past 2^31 - 1; write long ones as reals
@@ -177,15 +198,17 @@ stan_real_literals <- function(code) {
   )
 }
 
-stan_poly_expr <- function(poly) {
-  # print a polynomial as a Stan expression with its exact coefficients;
-  # mpoly's printer rounds them to getOption("digits") and prints any within
-  # sqrt(eps) of 1 as 1. Same layout as mpoly_to_stan() otherwise
+stan_poly_expr <- function(poly, stan_vars = NULL) {
+  # print a polynomial as a Stan expression with its exact coefficients and
+  # its variables' names from stan_vars, if given; mpoly's printer rounds
+  # coefficients to getOption("digits") and prints any within sqrt(eps) of 1
+  # as 1. Same layout as mpoly_to_stan() otherwise
   terms <- vapply(unclass(poly), function(term) {
     powers <- term[names(term) != "coef"]
     coef <- unname(term[["coef"]])
     if (length(powers) == 0L) return(stan_real(coef))
-    factors <- paste0(names(powers), ifelse(powers == 1, "", paste0("^", powers)))
+    var_names <- if (is.null(stan_vars)) names(powers) else stan_vars[names(powers)]
+    factors <- paste0(var_names, ifelse(powers == 1, "", paste0("^", powers)))
     lead <- if (coef == 1) "" else if (coef == -1) "-" else paste0(stan_real(coef), "*")
     paste0(lead, paste(factors, collapse = "*"))
   }, character(1))

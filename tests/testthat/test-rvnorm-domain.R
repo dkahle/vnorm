@@ -1,7 +1,5 @@
-skip_if_no_cmdstan <- function() {
-  skip_if_not_installed("cmdstanr")
-  ver <- tryCatch(cmdstanr::cmdstan_version(), error = function(e) NULL)
-  if (is.null(ver) || identical(ver, "none")) skip("CmdStan is not available")
+skip_if_no_stanli <- function() {
+  if (!stanli::stanli_available()) skip("stanli's runtime is not available")
 }
 
 near_circle <- function(n, chains = 2L, sd = 0.01, seed = 1L, z = NULL) {
@@ -217,8 +215,8 @@ test_that("free variables leave a system's least squares alone", {
   )
 })
 
-test_that("free variables leave a system's geometry alone with CmdStan", {
-  skip_if_no_cmdstan()
+test_that("free variables leave a system's geometry alone with stanli", {
+  skip_if_no_stanli()
   z <- rvnorm(
     200, mp(c("x", "x^2")), sd = 0.1, vars = c("x", "z"), w = 1,
     noise = "domain", output = "tibble", chains = 2, cores = 1, seed = 3
@@ -334,7 +332,7 @@ test_that("rvnorm(noise = \"domain\") widens the pilot's window and keeps points
   expect_true(all(out$x_proj >= -0.5))
   expect_equal(nrow(out), 100)
 
-  # a scalar window stays scalar, so the templates still apply
+  # a scalar window stays scalar
   rvnorm(100, circle, sd = 0.1, noise = "domain", chains = 2, w = 1.5)
   expect_equal(calls$args[[2]]$pilot_args$w, 1.56)
 
@@ -633,51 +631,6 @@ test_that("rvnorm(noise = \"domain\", code_only = TRUE) returns the pilot's prog
   expect_match(code, "g/ndg", fixed = TRUE)
 })
 
-test_that("rvnorm(noise = \"domain\") and (noise = \"none\") sample their pilots with the window templates", {
-  draws <- near_circle(200)
-  capture <- new.env(parent = emptyenv())
-  exe <- withr::local_tempfile()
-  writeLines("fake", exe)
-  fit <- structure(
-    list(draws = function(format = "df", inc_warmup = FALSE) draws),
-    class = "CmdStanMCMC"
-  )
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(name, ...) {
-      capture$name <- name
-      list(
-        sample = function(...) {
-          capture$args <- list(...)
-          fit
-        },
-        exe_file = function() exe
-      )
-    },
-    .package = "instantiate"
-  )
-
-  out <- rvnorm(100, circle, sd = 0.1, noise = "domain", w = 1.5, chains = 2)
-  data <- jsonlite::read_json(capture$args$data, simplifyVector = TRUE)
-  expect_identical(capture$name, "2_2_vn_w")
-  expect_equal(data$si, 0.01)
-  expect_equal(data$w, 1.56)
-  expect_equal(nrow(out), 100)
-
-  # without noise, the pilot's scale is sd
-  capture$name <- NULL
-  out <- rvnorm(100, circle, sd = 0.02, noise = "none", w = 1.5, chains = 2)
-  data <- jsonlite::read_json(capture$args$data, simplifyVector = TRUE)
-  expect_identical(capture$name, "2_2_vn_w")
-  expect_equal(data$si, 0.02)
-  expect_equal(data$w, 1.62)
-  expect_named(out, c("x", "y"))
-  expect_equal(nrow(out), 100)
-})
-
 test_that("rvnorm(noise = \"domain\", rejection = TRUE) is uniform in arclength", {
   # the rejection pilot's draws are independent, so a KS test applies
   ell <- mp("0.25 x^2 + y^2 - 1")
@@ -707,8 +660,8 @@ test_that("rvnorm(noise = \"domain\", rejection = TRUE) is uniform in arclength"
   expect_identical(unname(as.matrix(none)), unname(as.matrix(out[, c("x_proj", "y_proj")])))
 })
 
-test_that("rvnorm(noise = \"domain\") samples with CmdStan", {
-  skip_if_no_cmdstan()
+test_that("rvnorm(noise = \"domain\") samples with stanli", {
+  skip_if_no_stanli()
   S <- matrix(c(0.01, 0.012, 0.012, 0.04), 2)
   out <- rvnorm(
     2000, circle, Sigma = S, noise = "domain", output = "tibble",
@@ -720,4 +673,31 @@ test_that("rvnorm(noise = \"domain\") samples with CmdStan", {
   e <- as.matrix(out[, c("x", "y")]) - u
   se <- sqrt((outer(diag(S), diag(S)) + S^2) / nrow(e))
   expect_true(all(abs(stats::cov(e) - S) < 4 * se))
+})
+
+test_that("rvnorm(noise = \"domain\") and (noise = \"none\") pass the pilot's scale to stanli", {
+  draws <- near_circle(200)
+  capture <- new.env(parent = emptyenv())
+  testthat::local_mocked_bindings(
+    cstan_model = function(code) {
+      capture$code <- code
+      list(sample = function(...) {
+        capture$args <- list(...)
+        list(draws = function(format = "draws_df", inc_warmup = FALSE) draws)
+      })
+    },
+    .package = "vnorm"
+  )
+
+  out <- rvnorm(100, circle, sd = 0.1, noise = "domain", w = 1.5, chains = 2)
+  expect_equal(capture$args$data$si, 0.01)
+  expect_match(capture$code, "real<lower=-1.56,upper=1.56> x;", fixed = TRUE)
+  expect_equal(nrow(out), 100)
+
+  # without noise, the pilot's scale is sd
+  out <- rvnorm(100, circle, sd = 0.02, noise = "none", w = 1.5, chains = 2)
+  expect_equal(capture$args$data$si, 0.02)
+  expect_match(capture$code, "real<lower=-1.62,upper=1.62> x;", fixed = TRUE)
+  expect_named(out, c("x", "y"))
+  expect_equal(nrow(out), 100)
 })

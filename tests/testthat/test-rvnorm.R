@@ -1,41 +1,26 @@
-skip_if_no_cmdstan <- function() {
-  skip_if_not_installed("cmdstanr")
-  ver <- tryCatch(cmdstanr::cmdstan_version(), error = function(e) NULL)
-  if (is.null(ver) || identical(ver, "none")) skip("CmdStan is not available")
+skip_if_no_stanli <- function() {
+  if (!stanli::stanli_available()) skip("stanli's runtime is not available")
 }
 
-read_stan_data <- function(path) {
-  jsonlite::read_json(path, simplifyVector = TRUE)
-}
-
-fake_cmdstan_fit <- function(draws_df) {
+fake_fit <- function(draws_df) {
   structure(
-    list(
-      draws = function(format = "df", inc_warmup = FALSE) {
-        draws_df
-      }
-    ),
-    class = "CmdStanMCMC"
+    list(draws = function(format = "draws_df", inc_warmup = FALSE) draws_df),
+    class = "stanli_cstanfit"
   )
 }
 
-fake_cmdstan_model <- function(draws_df, capture = NULL) {
-  fit <- fake_cmdstan_fit(draws_df)
-  exe <- tempfile()
-  writeLines("fake", exe)
+fake_model <- function(draws_df, capture = NULL) {
+  fit <- fake_fit(draws_df)
   list(
     sample = function(...) {
-      if (!is.null(capture)) {
-        capture$args <- list(...)
-      }
+      if (!is.null(capture)) capture$args <- list(...)
       fit
-    },
-    exe_file = function() exe
+    }
   )
 }
 
 test_that("rvnorm() respects RNG seeds", {
-  skip_if_no_cmdstan()
+  skip_if_no_stanli()
   set.seed(123)
   samps1 <- rvnorm(
     250, mp("x^2 + y^2 -1"), sd = 0.1, chains = 1, cores = 1
@@ -47,45 +32,8 @@ test_that("rvnorm() respects RNG seeds", {
   expect_equal(samps1, samps2)
 })
 
-test_that("rvnorm() gives each run its own output files", {
-  # cmdstanr named them after the minute and a draw from R's RNG, so runs
-  # after the same set.seed() shared them, and garbage collecting the first
-  # run's fit deleted the second's files
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
-    .package = "instantiate"
-  )
-
-  withr::local_seed(1)
-  rvnorm(2, mp("x^2 + y^2 - 1"), sd = 0.1, chains = 1, cores = 1)
-  first <- capture$args$output_basename
-  set.seed(1)
-  rvnorm(2, mp("x^2 + y^2 - 1"), sd = 0.1, chains = 1, cores = 1)
-  expect_type(first, "character")
-  expect_false(identical(capture$args$output_basename, first))
-
-  # a basename passed through `...` is kept
-  rvnorm(2, mp("x^2 + y^2 - 1"), sd = 0.1, chains = 1, cores = 1, output_basename = "mine")
-  expect_identical(capture$args$output_basename, "mine")
-})
-
-test_that("rvnorm() runs after the same set.seed() keep their output files", {
-  skip_if_no_cmdstan()
-  withr::local_seed(1)
-  fit1 <- rvnorm(10, mp("x^2 + y^2 - 1"), sd = 0.1, output = "stanfit", chains = 1, cores = 1)
-  set.seed(1)
-  fit2 <- rvnorm(10, mp("x^2 + y^2 - 1"), sd = 0.1, output = "stanfit", chains = 1, cores = 1)
-  rm(fit1)
-  invisible(gc())
-  expect_true(all(file.exists(fit2$output_files())))
-})
-
 test_that("rvnorm() has stated output", {
-  skip_if_no_cmdstan()
+  skip_if_no_stanli()
   samps1 <- rvnorm(
     250, mp("x^2 + y^2 -1"), sd = 0.1, chains = 1, cores = 1
   )
@@ -107,7 +55,7 @@ test_that("rvnorm() has stated output", {
     chains = 1,
     cores = 1
   )
-  expect_true(inherits(samps3, "CmdStanMCMC"))
+  expect_s3_class(samps3, "stanli_cstanfit")
 })
 
 test_that("rvnorm(): code_only = TRUE works", {
@@ -126,7 +74,9 @@ parameters {
 
 transformed parameters {
   real g = x^2+y^2-1;
-  real ndg = sqrt(4*x^2+4*y^2);
+  real dgx = 2*x;
+  real dgy = 2*y;
+  real ndg = sqrt(dgx^2+dgy^2);
 }
 
 model {
@@ -136,45 +86,28 @@ model {
 })
 
 test_that("rvnorm(): generated code with large or long coefficients compiles", {
-  skip_if_no_cmdstan()
+  skip_if_no_stanli()
   for (p in list(
     mp("x^4 + y^4 - 3000000000"),
     mp("x^4 + y^4") - 123456789012345.67,
     mp("x^4 + y^4") - 1e-20 / 3
   )) {
     stan_code <- rvnorm(10, p, sd = 0.1, code_only = TRUE)
-    model <- cmdstanr::cmdstan_model(
-      cmdstanr::write_stan_file(stan_code), compile = FALSE
-    )
-    expect_true(model$check_syntax(quiet = TRUE))
+    expect_true(stanli::stanli_check_syntax(stan_code))
   }
 })
 
 test_that("rvnorm() generated code and pdvnorm() agree at full precision", {
-  skip_if_no_cmdstan()
+  skip_if_no_stanli()
   # lp__ of the generated program is normal_lpdf(0 | g/ndg, si), which is
   # exactly pdvnorm(log = TRUE) when both use the same (unrounded) polynomial
   p <- mp("x - 1.23456789012345")
   samps <- rvnorm(
-    200, p, sd = 1e-3, output = "tibble", pre_compiled = FALSE,
-    chains = 1, cores = 1, seed = 1, sig_figs = 18
+    200, p, sd = 1e-3, output = "tibble",
+    chains = 1, cores = 1, seed = 1
   )
   lp <- pdvnorm(samps$x, p, sd = 1e-3, log = TRUE)
   expect_lt(max(abs(samps$lp__ - lp)), 1e-8)
-})
-
-test_that("rvnorm(): pre_compiled == TRUE works", {
-  skip_if_no_cmdstan()
-  poly <- mp("x^2 + y^2 - 1")
-  result_precompiled <- rvnorm(
-    n = 10,
-    poly = poly,
-    sd = 0.05,
-    pre_compiled = TRUE,
-    chains = 1,
-    cores = 1
-  )
-  expect_true(is.data.frame(result_precompiled))
 })
 
 test_that(
@@ -183,7 +116,7 @@ test_that(
     "if poly has non-standard vars"
   ),
   {
-  skip_if_no_cmdstan()
+  skip_if_no_stanli()
   poly <- mp("a^2 + b^2 - 1")
   result <- rvnorm(
     n = 10, poly = poly, sd = 0.05, chains = 1, cores = 1
@@ -258,20 +191,7 @@ test_that("rvnorm() rejection path validates sd shape", {
   )
 })
 
-test_that("rvnorm() errors when user_compiled cache is missing", {
-  clear_compiled_stan_info()
-  expect_error(
-    rvnorm(
-      n = 10,
-      poly = mp("x^2 + y^2 - 1"),
-      sd = 0.05,
-      user_compiled = TRUE
-    ),
-    "No compiled model cache found"
-  )
-})
-
-test_that("rvnorm() code_only works for mpolyList templates", {
+test_that("rvnorm() code_only works for an mpolyList", {
   code <- rvnorm(
     n = 10,
     poly = mp(c("x^2 + y^2 - 1", "y")),
@@ -282,217 +202,6 @@ test_that("rvnorm() code_only works for mpolyList templates", {
   expect_type(code, "character")
   expect_true(length(code) == 1)
   expect_match(code, "target \\+=")
-})
-
-test_that("rvnorm() pre_compiled path works with mocked package model", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    make_coefficients_data = function(...) list(fake_coef = 1),
-    check_and_replace_vars = function(p, vars) {
-      list(polynomial = mp("x^2 + y^2 - 1"), mapping = list(x = "a", y = "b"))
-    },
-    rename_output_df = function(df, replacement_list) {
-      names(df)[names(df) == "x"] <- replacement_list[["x"]]
-      names(df)[names(df) == "y"] <- replacement_list[["y"]]
-      df
-    },
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
-    .package = "instantiate"
-  )
-
-  out <- rvnorm(
-    n = 2,
-    poly = mp("a^2 + b^2 - 1"),
-    sd = 0.05,
-    output = "tibble",
-    pre_compiled = TRUE,
-    chains = 1,
-    cores = 1
-  )
-
-  expect_true(tibble::is_tibble(out))
-  expect_equal(nrow(out), 2)
-  expect_gte(ncol(out), 2)
-  expect_equal(read_stan_data(capture$args$data), list(fake_coef = 1, si = 0.05))
-})
-
-test_that("rvnorm() tibble output puts variables before model quantities", {
-  # precompiled templates also return g, dgx, dgy, and ndg, which were sorted
-  # in among (for x/y, ahead of) the variable columns
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), g = c(0, 0),
-    dgx = c(1, 1), dgy = c(1, 1), ndg = c(1, 1),
-    .chain = 1L, .iteration = 1:2, .draw = 1:2, check.names = FALSE
-  )
-
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    make_coefficients_data = function(...) list(fake_coef = 1),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) fake_cmdstan_model(draws_df),
-    .package = "instantiate"
-  )
-
-  model_cols <- c("g", "dgx", "dgy", "ndg", ".chain", ".iteration", ".draw", "lp__")
-  out_xy <- rvnorm(
-    n = 2, poly = mp("x^2 + y^2 - 1"), sd = 0.05, output = "tibble",
-    chains = 1, cores = 1
-  )
-  out_ab <- rvnorm(
-    n = 2, poly = mp("b^2 + a^2 - 1"), sd = 0.05, output = "tibble",
-    chains = 1, cores = 1
-  )
-
-  expect_named(out_xy, c("x", "y", model_cols))
-  expect_named(out_ab, c("a", "b", model_cols))
-})
-
-test_that("write_stan_data keeps every significant digit", {
-  # cmdstanr's writer keeps 15 significant digits
-  data <- list(
-    b1 = -123456789012345.67, bx = 1 / 3,
-    si = matrix(c(1, 0.1, 0.1, 2), 2), w = 1.25
-  )
-  expect_identical(read_stan_data(write_stan_data(data)), data)
-})
-
-test_that("rvnorm() passes precompiled coefficients at full precision", {
-  draws_df <- data.frame(lp__ = c(-1, -2), x = c(0.1, 0.2), check.names = FALSE)
-  capture <- new.env(parent = emptyenv())
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
-    .package = "instantiate"
-  )
-
-  a <- 123456789012345.67
-  rvnorm(2, mp("x") - a, sd = 0.1, pre_compiled = TRUE, chains = 1, cores = 1)
-  stan_data <- read_stan_data(capture$args$data)
-  expect_identical(stan_data$b1, -a)
-  expect_equal(stan_data$bx, 1)
-})
-
-test_that("rvnorm() keeps scalar w on precompiled path", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-  instantiate_called <- new.env(parent = emptyenv())
-  instantiate_called$flag <- FALSE
-
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    make_coefficients_data = function(...) list(fake_coef = 1),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) {
-      instantiate_called$flag <- TRUE
-      fake_cmdstan_model(draws_df, capture = capture)
-    },
-    .package = "instantiate"
-  )
-
-  out <- rvnorm(
-    n = 2,
-    poly = mp("x^2 + y^2 - 1"),
-    sd = 0.05,
-    w = 1.5,
-    pre_compiled = TRUE,
-    chains = 1,
-    cores = 1
-  )
-
-  expect_true(instantiate_called$flag)
-  expect_true(is.data.frame(out))
-  expect_equal(read_stan_data(capture$args$data)$w, 1.5)
-})
-
-test_that("rvnorm() uses generated Stan for non-scalar w", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-  instantiate_called <- new.env(parent = emptyenv())
-  instantiate_called$flag <- FALSE
-
-  testthat::local_mocked_bindings(
-    create_stan_code = function(poly, sd, n_eqs, w, homo, vars) {
-      capture$w <- w
-      "fake_stan_code"
-    },
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) {
-      instantiate_called$flag <- TRUE
-      stop("precompiled path should not be used")
-    },
-    .package = "instantiate"
-  )
-
-  expect_message(
-    out <- rvnorm(
-      n = 2,
-      poly = mp("x^2 + y^2 - 1"),
-      sd = 0.05,
-      w = list(x = c(-1.5, 1.5)),
-      pre_compiled = TRUE,
-      verbose = TRUE,
-      chains = 1,
-      cores = 1
-    ),
-    "non-scalar `w` requires generated Stan code"
-  )
-
-  expect_false(instantiate_called$flag)
-  expect_true(is.data.frame(out))
-  expect_equal(capture$w, list(x = c(-1.5, 1.5)))
-  expect_false("w" %in% names(read_stan_data(capture$args$data)))
-})
-
-test_that("rvnorm() runs pre-compiled templates for the same symmetric box", {
-  # w = c(-a, a), or a list giving every variable (-a, a), is the box of
-  # w = a, which the `_w` templates take
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(name, ...) {
-      capture$name <- name
-      fake_cmdstan_model(draws_df, capture = capture)
-    },
-    .package = "instantiate"
-  )
-
-  for (w in list(c(-1.5, 1.5), list(y = c(-1.5, 1.5), x = c(-1.5, 1.5)))) {
-    capture$name <- NULL
-    out <- rvnorm(2, mp("x^2 + y^2 - 1"), sd = 0.05, w = w, chains = 1, cores = 1)
-    expect_identical(capture$name, "2_2_vn_w")
-    expect_equal(read_stan_data(capture$args$data)$w, 1.5)
-    expect_named(out, c("x", "y"))
-  }
 })
 
 test_that("rvnorm_normalize_window() collapses the same symmetric box to a scalar", {
@@ -513,50 +222,6 @@ test_that("rvnorm_normalize_window() collapses the same symmetric box to a scala
   expect_false(rvnorm_normalize_window(list(x = c(-2, 2)), c("x", "y"))$scalar)
 })
 
-test_that("rvnorm() samples extra variables in `vars` with pre-compiled templates", {
-  # x^2 + y^2 - 1 in (x, y, z) is the degree-2 template in three variables,
-  # with 0 for the coefficients of terms in z
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), z = c(0.5, 0.6),
-    check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(name, ...) {
-      capture$name <- name
-      fake_cmdstan_model(draws_df, capture = capture)
-    },
-    .package = "instantiate"
-  )
-
-  out <- rvnorm(
-    2, mp("x^2 + y^2 - 1"), sd = 0.05, vars = c("x", "y", "z"), w = 2,
-    chains = 1, cores = 1
-  )
-  data <- read_stan_data(capture$args$data)
-  expect_identical(capture$name, "3_2_vn_w")
-  expect_equal(unlist(data[c("b1", "bx2", "by2")]), c(b1 = -1, bx2 = 1, by2 = 1))
-  expect_true(all(unlist(data[c("bz", "bz2", "bxz", "byz")]) == 0))
-  expect_named(out, c("x", "y", "z"))
-  expect_equal(out$z, c(0.5, 0.6))
-
-  # other names map onto the template's, extra variables included
-  out <- rvnorm(
-    2, mp("a^2 + b^2 - 1"), sd = 0.05, vars = c("c", "b", "a"), w = 2,
-    output = "tibble", chains = 1, cores = 1
-  )
-  data <- read_stan_data(capture$args$data)
-  expect_identical(capture$name, "3_2_vn_w")
-  expect_equal(unlist(data[c("bx2", "by2", "bz2")]), c(bx2 = 1, by2 = 1, bz2 = 0))
-  expect_identical(names(out)[1:3], c("a", "b", "c"))
-  expect_equal(out$c, c(0.5, 0.6))
-})
-
 test_that("rvnorm() samples extra variables in `vars` with generated code", {
   draws_df <- data.frame(
     lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), z = c(0.5, 0.6),
@@ -569,8 +234,7 @@ test_that("rvnorm() samples extra variables in `vars` with generated code", {
       capture$vars <- vars
       "fake_stan_code"
     },
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
+    cstan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -596,36 +260,6 @@ test_that("rvnorm(rejection = TRUE) samples extra variables in `vars`", {
   )
   expect_named(out, c("x", "y", "z"))
   expect_true(all(abs(out$z) <= 1.5))
-})
-
-test_that("rvnorm() ignores `user_compiled` for extra variables in `vars`", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), z = c(0.5, 0.6),
-    check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-
-  testthat::local_mocked_bindings(
-    get_compiled_stan_info = function() stop("the user cache should not be read"),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(name, ...) {
-      capture$name <- name
-      fake_cmdstan_model(draws_df)
-    },
-    .package = "instantiate"
-  )
-
-  expect_message(
-    out <- rvnorm(
-      2, mp("x^2 + y^2 - 1"), sd = 0.05, vars = c("x", "y", "z"), w = 2,
-      user_compiled = TRUE, verbose = TRUE, chains = 1, cores = 1
-    ),
-    "ignoring `user_compiled`"
-  )
-  expect_identical(capture$name, "3_2_vn_w")
-  expect_named(out, c("x", "y", "z"))
 })
 
 test_that("rvnorm() validates `vars`", {
@@ -657,207 +291,16 @@ test_that("rvnorm() validates `vars`", {
   )
 })
 
-test_that("rvnorm() samples extra variables in `vars` with CmdStan", {
-  skip_if_no_cmdstan()
+test_that("rvnorm() samples extra variables in `vars` with stanli", {
+  skip_if_no_stanli()
   samps <- rvnorm(
     200, mp("x^2 - 1"), sd = 0.05, vars = c("x", "z"), w = 2,
-    pre_compiled = FALSE, chains = 1, cores = 1, seed = 1
+    chains = 1, cores = 1, seed = 1
   )
   expect_named(samps, c("x", "z"))
   expect_lt(max(abs(abs(samps$x) - 1)), 0.5)
   expect_true(all(abs(samps$z) < 2))
   expect_gt(diff(range(samps$z)), 1)
-})
-
-test_that("rvnorm() falls back when pre-compiled model is unavailable", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-
-  testthat::local_mocked_bindings(
-    create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) stop("Stan model file \"\" not found."),
-    .package = "instantiate"
-  )
-  noted <- .vnorm_state$noted_missing_templates
-  withr::defer(.vnorm_state$noted_missing_templates <- noted)
-  .vnorm_state$noted_missing_templates <- NULL
-
-  expect_message(
-    out <- rvnorm(
-      n = 2,
-      poly = mp("x^2 + y^2 - 1"),
-      sd = 0.05,
-      pre_compiled = TRUE,
-      chains = 1,
-      cores = 1
-    ),
-    "pre-compiled Stan models are not installed"
-  )
-
-  expect_true(is.data.frame(out))
-  expect_equal(nrow(out), 2)
-  expect_equal(capture$args$iter_sampling, 2)
-})
-
-test_that("rvnorm() says once per session that template binaries are missing", {
-  # installations can have the templates' .stan files without binaries, and
-  # rvnorm() compiled every model without saying why
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-
-  testthat::local_mocked_bindings(
-    create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) {
-      list(exe_file = function() tempfile(), sample = function(...) stop("no binary"))
-    },
-    .package = "instantiate"
-  )
-  noted <- .vnorm_state$noted_missing_templates
-  withr::defer(.vnorm_state$noted_missing_templates <- noted)
-  .vnorm_state$noted_missing_templates <- NULL
-
-  expect_message(
-    out <- rvnorm(2, mp("x^2 + y^2 - 1"), sd = 0.05, chains = 1, cores = 1),
-    "pre-compiled Stan models are not installed"
-  )
-  expect_true(is.data.frame(out))
-  expect_no_message(
-    rvnorm(2, mp("x^2 + y^2 - 1"), sd = 0.05, chains = 1, cores = 1)
-  )
-})
-
-test_that("rvnorm() samples an mpolyList of one polynomial as that polynomial", {
-  # pdvnorm() treats such a list as its polynomial; rvnorm() failed on it on
-  # every Stan path, templates included
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  capture <- new.env(parent = emptyenv())
-
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) stop("cmdstan_model should not be called"),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(name, ...) {
-      capture$name <- name
-      fake_cmdstan_model(draws_df, capture = capture)
-    },
-    .package = "instantiate"
-  )
-
-  p <- mp("x^2 + y^2 - 1")
-  out <- rvnorm(2, mpolyList(p), sd = 0.05, w = 2, chains = 1, cores = 1)
-  data_list <- read_stan_data(capture$args$data)
-  expect_identical(capture$name, "2_2_vn_w")
-  expect_named(out, c("x", "y"))
-  rvnorm(2, p, sd = 0.05, w = 2, chains = 1, cores = 1)
-  expect_identical(data_list, read_stan_data(capture$args$data))
-
-  rvnorm(2, mpolyList(mp("a^2 + b^2 - 1")), sd = 0.05, chains = 1, cores = 1)
-  expect_identical(capture$name, "2_2_vn")
-
-  expect_identical(
-    rvnorm(2, mpolyList(p), sd = 0.05, code_only = TRUE),
-    rvnorm(2, p, sd = 0.05, code_only = TRUE)
-  )
-  expect_error(
-    rvnorm(2, mpolyList(p), sd = c(0.05, 0.1), code_only = TRUE),
-    "single positive numeric"
-  )
-})
-
-test_that("rvnorm() pre_compiled auto-disables for mpolyList and uses regular path", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  instantiate_called <- new.env(parent = emptyenv())
-  instantiate_called$flag <- FALSE
-
-  testthat::local_mocked_bindings(
-    create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) {
-      instantiate_called$flag <- TRUE
-      stop("should not be called")
-    },
-    .package = "instantiate"
-  )
-
-  out <- rvnorm(
-    n = 2,
-    poly = mp(c("x^2 + y^2 - 1", "y")),
-    sd = 0.05,
-    pre_compiled = TRUE,
-    chains = 1,
-    cores = 1
-  )
-
-  expect_false(instantiate_called$flag)
-  expect_true(is.data.frame(out))
-})
-
-test_that("rvnorm() user_compiled path works with cached model metadata", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  model_name <- generate_model_name(mp("x^2 + y^2 - 1"), homo = TRUE, windowed = FALSE)
-  set_compiled_stan_info(data.frame(
-    name = model_name, path = "cached-model.stan", stringsAsFactors = FALSE
-  ))
-  on.exit(clear_compiled_stan_info(), add = TRUE)
-
-  testthat::local_mocked_bindings(
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
-    get_coefficients_data = function(...) list(fake_coef = 1),
-    .package = "vnorm"
-  )
-
-  out <- rvnorm(
-    n = 2,
-    poly = mp("x^2 + y^2 - 1"),
-    sd = 0.05,
-    user_compiled = TRUE,
-    chains = 1,
-    cores = 1
-  )
-
-  expect_true(is.data.frame(out))
-  expect_equal(nrow(out), 2)
-})
-
-test_that("rvnorm() errors when requested user_compiled model is missing", {
-  set_compiled_stan_info(data.frame(
-    name = "other_model", path = "cached-model.stan", stringsAsFactors = FALSE
-  ))
-  on.exit(clear_compiled_stan_info(), add = TRUE)
-
-  expect_error(
-    rvnorm(
-      n = 2,
-      poly = mp("x^2 + y^2 - 1"),
-      sd = 0.05,
-      user_compiled = TRUE
-    ),
-    "Requested compiled model not found in cache"
-  )
 })
 
 test_that("rvnorm() validates Sigma dimensions before sampling", {
@@ -884,8 +327,7 @@ test_that("rvnorm() computes refresh from n when verbose=TRUE and refresh is def
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -893,7 +335,6 @@ test_that("rvnorm() computes refresh from n when verbose=TRUE and refresh is def
     n = 20,
     poly = mp(c("x^2 + y^2 - 1", "y")),
     sd = 0.05,
-    pre_compiled = TRUE,
     verbose = TRUE,
     chains = 2,
     cores = 1
@@ -914,8 +355,7 @@ test_that("rvnorm() preserves user-supplied refresh value", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
@@ -923,7 +363,6 @@ test_that("rvnorm() preserves user-supplied refresh value", {
     n = 20,
     poly = mp(c("x^2 + y^2 - 1", "y")),
     sd = 0.05,
-    pre_compiled = TRUE,
     refresh = 500,
     verbose = TRUE,
     chains = 2,
@@ -1001,51 +440,6 @@ test_that("rvnorm() accepts mpolyList Sigma shapes in code_only mode", {
   )
 })
 
-test_that("rvnorm() maps variables named like the remapping's temporary names", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) fake_cmdstan_model(draws_df),
-    .package = "instantiate"
-  )
-  out <- rvnorm(2, mp("tmp2 + 2 a - 1"), sd = 0.1, w = 2, chains = 1, cores = 1)
-  expect_named(out, c("a", "tmp2"))
-  expect_equal(out$a, c(0.1, 0.2))
-})
-
-test_that("rvnorm() emits stanfit rename warning in precompiled path", {
-  draws_df <- data.frame(
-    lp__ = c(-1, -2), x = c(0.1, 0.2), y = c(0.3, 0.4), check.names = FALSE
-  )
-
-  testthat::local_mocked_bindings(
-    make_coefficients_data = function(...) list(fake_coef = 1),
-    check_and_replace_vars = function(p, vars) {
-      list(polynomial = mp("x^2 + y^2 - 1"), mapping = list(x = "a", y = "b"))
-    },
-    .package = "vnorm"
-  )
-  testthat::local_mocked_bindings(
-    stan_package_model = function(...) fake_cmdstan_model(draws_df),
-    .package = "instantiate"
-  )
-
-  expect_message(
-    out <- rvnorm(
-      n = 2,
-      poly = mp("a^2 + b^2 - 1"),
-      sd = 0.05,
-      output = "stanfit",
-      pre_compiled = TRUE,
-      chains = 1,
-      cores = 1
-    ),
-    "variable names as x,y,z"
-  )
-  expect_true(inherits(out, "CmdStanMCMC"))
-})
-
 test_that("rvnorm() returns all draws when inc_warmup = TRUE", {
   warmup_df <- data.frame(
     lp__ = seq_len(6),
@@ -1061,25 +455,15 @@ test_that("rvnorm() returns all draws when inc_warmup = TRUE", {
   )
   combined_df <- rbind(warmup_df, post_df)
 
-  fake_fit <- structure(
-    list(
-      draws = function(format = "df", inc_warmup = FALSE) {
-        if (inc_warmup) combined_df else post_df
-      }
-    ),
-    class = "CmdStanMCMC"
-  )
-  exe <- tempfile()
-  writeLines("fake", exe)
-  fake_model <- list(
-    sample = function(...) fake_fit,
-    exe_file = function() exe
+  warmup_fit <- list(
+    draws = function(format = "draws_df", inc_warmup = FALSE) {
+      if (inc_warmup) combined_df else post_df
+    }
   )
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_model,
+    cstan_model = function(...) list(sample = function(...) warmup_fit),
     .package = "vnorm"
   )
 
@@ -1089,7 +473,6 @@ test_that("rvnorm() returns all draws when inc_warmup = TRUE", {
     sd = 0.05,
     output = "tibble",
     inc_warmup = TRUE,
-    pre_compiled = TRUE,
     chains = 1,
     cores = 1
   )
@@ -1101,7 +484,6 @@ test_that("rvnorm() returns all draws when inc_warmup = TRUE", {
     sd = 0.05,
     output = "tibble",
     inc_warmup = FALSE,
-    pre_compiled = TRUE,
     chains = 1,
     cores = 1
   )
@@ -1157,14 +539,13 @@ test_that("rvnorm() seed parameter is forwarded to Stan sampler", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 4, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1, seed = 42
+    chains = 1, cores = 1, seed = 42
   )
   expect_equal(capture$args$seed, 42)
 })
@@ -1178,14 +559,13 @@ test_that("rvnorm() thin parameter is forwarded to Stan sampler", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 4, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1, thin = 2
+    chains = 1, cores = 1, thin = 2
   )
   expect_equal(capture$args$thin, 2)
   # n counts returned draws, so thinning by 2 doubles the iterations
@@ -1201,14 +581,13 @@ test_that("rvnorm() extra ... args are forwarded to Stan sampler", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 4, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1, init = 0.5
+    chains = 1, cores = 1, init = 0.5
   )
   expect_equal(capture$args$init, 0.5)
 })
@@ -1222,21 +601,20 @@ test_that("rvnorm() forwards sampler control defaults and overrides", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 4, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1
+    chains = 1, cores = 1
   )
   expect_equal(capture$args$adapt_delta, .999)
   expect_equal(capture$args$max_treedepth, 20L)
 
   rvnorm(
     n = 4, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1,
+    chains = 1, cores = 1,
     adapt_delta = .9, max_treedepth = 12
   )
   expect_equal(capture$args$adapt_delta, .9)
@@ -1252,14 +630,13 @@ test_that("rvnorm() default warmup scales with per-chain draws", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 10000, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 4, cores = 1
+    chains = 4, cores = 1
   )
   expect_equal(capture$args$iter_warmup, 1250)
 })
@@ -1273,14 +650,13 @@ test_that("rvnorm() show_messages parameter is forwarded", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 4, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1, show_messages = TRUE
+    chains = 1, cores = 1, show_messages = TRUE
   )
   expect_true(capture$args$show_messages)
 })
@@ -1292,14 +668,13 @@ test_that("rvnorm() handles character poly input through sampling path", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
+    cstan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
   out <- rvnorm(
     n = 2, poly = "x^2 + y^2 - 1", sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1
+    chains = 1, cores = 1
   )
   expect_true(is.data.frame(out))
   expect_equal(nrow(out), 2)
@@ -1313,14 +688,13 @@ test_that("rvnorm() homo=FALSE through sampling path", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
+    cstan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
   out <- rvnorm(
     n = 2, poly = mp("x^2 + y^2 - 1"), sd = 0.05,
-    homo = FALSE, pre_compiled = TRUE, chains = 1, cores = 1
+    homo = FALSE, chains = 1, cores = 1
   )
   expect_true(is.data.frame(out))
   expect_equal(nrow(out), 2)
@@ -1335,8 +709,7 @@ test_that("rvnorm() rejects dependent equations before building Stan models", {
   )
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
+    cstan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -1376,7 +749,7 @@ test_that("rvnorm() rejects dependent equations before building Stan models", {
   q <- 1e-20 * structure(lapply(xs, function(x) s + 1e-8 * x), class = "mpolyList")
   draws5 <- data.frame(lp__ = c(-1, -2), matrix(0.1, 2, 5, dimnames = list(NULL, vars)))
   testthat::local_mocked_bindings(
-    cmdstan_model = function(...) fake_cmdstan_model(draws5),
+    cstan_model = function(...) fake_model(draws5),
     .package = "vnorm"
   )
   out <- rvnorm(2, q, sd = 0.1, chains = 1, cores = 1)
@@ -1391,17 +764,16 @@ test_that("rvnorm() full non-diagonal Sigma passed to Stan data", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   S <- matrix(c(1, 0.5, 0.5, 1), 2, 2)
   rvnorm(
     n = 2, poly = mp(c("x^2 + y^2 - 1", "y")), Sigma = S, sd = 0.05,
-    pre_compiled = TRUE, chains = 1, cores = 1
+    chains = 1, cores = 1
   )
-  si <- read_stan_data(capture$args$data)$si
+  si <- capture$args$data$si
   expect_true(is.matrix(si))
   expect_equal(si, S)
 })
@@ -1415,14 +787,13 @@ test_that("rvnorm() n < chains edge case sets iter_sampling to 1", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 1, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05,
-    pre_compiled = TRUE, chains = 4, cores = 1
+    chains = 4, cores = 1
   )
   expect_equal(capture$args$iter_sampling, 1)
 })
@@ -1435,16 +806,15 @@ test_that("rvnorm() Sigma as diagonal vector is converted to matrix", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "fake_stan_code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df, capture = capture),
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
     .package = "vnorm"
   )
 
   rvnorm(
     n = 2, poly = mp(c("x^2 + y^2 - 1", "y")), sd = 0.05, Sigma = c(0.5, 0.5),
-    pre_compiled = TRUE, chains = 1, cores = 1
+    chains = 1, cores = 1
   )
-  si <- read_stan_data(capture$args$data)$si
+  si <- capture$args$data$si
   expect_true(is.matrix(si))
   expect_equal(si, diag(c(0.5, 0.5)))
 })
@@ -1497,8 +867,7 @@ test_that("tibble output moves lp__ to the last column by name", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "// stan code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
+    cstan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
@@ -1507,7 +876,6 @@ test_that("tibble output moves lp__ to the last column by name", {
     poly = mp("x^2 + y^2 - 1"),
     sd = 0.05,
     output = "tibble",
-    pre_compiled = FALSE,
     chains = 1,
     cores = 1
   )
@@ -1522,20 +890,156 @@ test_that("Stan-path output columns follow sorted variable order", {
 
   testthat::local_mocked_bindings(
     create_stan_code = function(...) "// stan code",
-    write_stan_file = function(...) "fake.stan",
-    cmdstan_model = function(...) fake_cmdstan_model(draws_df),
+    cstan_model = function(...) fake_model(draws_df),
     .package = "vnorm"
   )
 
   out_simple <- rvnorm(
     n = 2, poly = mp("y^2 - x"), sd = .1,
-    pre_compiled = FALSE, chains = 1, cores = 1
+    chains = 1, cores = 1
   )
   expect_equal(names(out_simple), c("x", "y"))
 
   out_tbl <- rvnorm(
     n = 2, poly = mp("y^2 - x"), sd = .1, output = "tibble",
-    pre_compiled = FALSE, chains = 1, cores = 1
+    chains = 1, cores = 1
   )
   expect_equal(names(out_tbl), c("x", "y", "lp__"))
+})
+
+test_that("rvnorm() warns that `pre_compiled` and `user_compiled` do nothing", {
+  p <- mp("x^2 + y^2 - 1")
+  code <- rvnorm(10, p, sd = 0.1, code_only = TRUE)
+  expect_no_warning(rvnorm(10, p, sd = 0.1, code_only = TRUE))
+  expect_warning(
+    expect_identical(rvnorm(10, p, sd = 0.1, code_only = TRUE, pre_compiled = TRUE), code),
+    "deprecated and ignored"
+  )
+  expect_warning(
+    expect_identical(rvnorm(10, p, sd = 0.1, code_only = TRUE, user_compiled = TRUE), code),
+    "deprecated and ignored"
+  )
+  expect_warning(compile_stan_code(p, custom_stan_code = TRUE), "deprecated and does nothing")
+  expect_warning(remove_stan_files(), "deprecated and does nothing")
+})
+
+test_that("rvnorm() turns off reports for a negative refresh", {
+  # CmdStan took refresh = -1; stanli stops at it
+  capture <- new.env(parent = emptyenv())
+  draws_df <- data.frame(lp__ = c(-1, -2), x = c(0.1, 0.2), check.names = FALSE)
+  testthat::local_mocked_bindings(
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    .package = "vnorm"
+  )
+  rvnorm(2, mp("x"), sd = 0.1, refresh = -1, chains = 1, cores = 1)
+  expect_identical(capture$args$refresh, 0L)
+})
+
+test_that("rvnorm() writes the same program for the same symmetric box", {
+  p <- mp("x^2 + y^2 - 1")
+  code <- rvnorm(10, p, sd = 0.1, w = 1.5, code_only = TRUE)
+  expect_match(code, "real<lower=-1.5,upper=1.5> x;", fixed = TRUE)
+  for (w in list(c(-1.5, 1.5), list(y = c(-1.5, 1.5), x = c(-1.5, 1.5)))) {
+    expect_identical(rvnorm(10, p, sd = 0.1, w = w, code_only = TRUE), code)
+  }
+
+  # bounds on some variables leave the others unbounded
+  code <- rvnorm(10, p, sd = 0.1, w = list(x = c(-1.5, 1)), code_only = TRUE)
+  expect_match(code, "real<lower=-1.5,upper=1> x;", fixed = TRUE)
+  expect_match(code, "real y;", fixed = TRUE)
+})
+
+test_that("rvnorm() samples an mpolyList of one polynomial as that polynomial", {
+  # pdvnorm() treats such a list as its polynomial; rvnorm() failed on it
+  p <- mp("x^2 + y^2 - 1")
+  expect_identical(
+    rvnorm(2, mpolyList(p), sd = 0.05, code_only = TRUE),
+    rvnorm(2, p, sd = 0.05, code_only = TRUE)
+  )
+  expect_error(
+    rvnorm(2, mpolyList(p), sd = c(0.05, 0.1), code_only = TRUE),
+    "single positive numeric"
+  )
+})
+
+test_that("rvnorm() passes the scale to stanli exactly", {
+  # cmdstanr wrote data with 15 significant digits
+  capture <- new.env(parent = emptyenv())
+  draws_df <- data.frame(lp__ = c(-1, -2), x = c(0.1, 0.2), check.names = FALSE)
+  testthat::local_mocked_bindings(
+    cstan_model = function(...) fake_model(draws_df, capture = capture),
+    .package = "vnorm"
+  )
+  rvnorm(2, mp("x"), sd = 1 / 3, chains = 1, cores = 1)
+  expect_identical(capture$args$data, list(si = 1 / 3))
+})
+
+test_that("rvnorm() tibble output has variables, model quantities, then diagnostics", {
+  skip_if_no_stanli()
+  diag_cols <- c(".chain", ".iteration", ".draw", "lp__")
+  out <- rvnorm(
+    20, mp("b^2 + a^2 - 1"), sd = 0.05, output = "tibble", chains = 2, seed = 1
+  )
+  expect_named(out, c("a", "b", "g", "dga", "dgb", "ndg", diag_cols))
+  expect_equal(out$g, out$a^2 + out$b^2 - 1)
+  expect_equal(out$ndg, 2 * sqrt(out$a^2 + out$b^2))
+  expect_identical(out$.chain, rep(1:2, each = 10))
+
+  # homo = FALSE does not normalize
+  out <- rvnorm(
+    20, mp("x^2 - 1"), sd = 0.05, homo = FALSE, output = "tibble", chains = 2, seed = 1
+  )
+  expect_named(out, c("x", "g", "dgx", "ndg", diag_cols))
+  expect_identical(out$ndg, rep(1, 20))
+})
+
+test_that("rvnorm() takes any variable names", {
+  # g is a quantity of the program, and data a word Stan reserves
+  skip_if_no_stanli()
+  p <- mp("g^2 + 4 data^2 - 1")
+  q <- mp("y^2 + 4 x^2 - 1")
+  out <- rvnorm(200, p, sd = 0.05, output = "tibble", chains = 2, seed = 1)
+  xy <- rvnorm(200, q, sd = 0.05, output = "tibble", chains = 2, seed = 1)
+  expect_named(
+    out, c("data", "g", "dgdata", "dgg", "ndg", ".chain", ".iteration", ".draw", "lp__")
+  )
+  # the variable g, not the program's g
+  expect_identical(out$g, xy$y)
+  expect_identical(out$data, xy$x)
+  expect_identical(out$dgg, xy$dgy)
+  expect_named(rvnorm(20, p, sd = 0.05, chains = 2, seed = 1), c("data", "g"))
+
+  expect_message(
+    fit <- rvnorm(20, p, sd = 0.05, output = "stanfit", chains = 2, seed = 1),
+    "`data_v` for `data`, `g_v` for `g`"
+  )
+  expect_true(all(c("data_v", "g_v", "g") %in% dimnames(fit$draws())$variable))
+  expect_no_message(
+    rvnorm(20, q, sd = 0.05, output = "stanfit", chains = 2, seed = 1)
+  )
+
+  # bounds and per-variable scales follow the names
+  code <- rvnorm(
+    10, mp(c("g - 1", "J - 2")), sd = 0.1, w = list(g = c(0, 3)), code_only = TRUE
+  )
+  expect_match(code, "real<lower=0,upper=3> g_v;", fixed = TRUE)
+  expect_match(code, "real J_v;", fixed = TRUE)
+  expect_true(stanli::stanli_check_syntax(code))
+})
+
+test_that("rvnorm() draws follow the density of pdvnorm()", {
+  skip_if_no_stanli()
+  # lp__ is the program's log density at each draw
+  expect_lp <- function(poly, sd, ...) {
+    out <- rvnorm(200, poly, sd = sd, output = "tibble", chains = 2, seed = 1, ...)
+    x <- as.matrix(out[, sort(mpoly::vars(poly))])
+    lp <- pdvnorm(x, poly, sd = sd, log = TRUE, ...)
+    expect_lt(max(abs(out$lp__ - lp)), 1e-8)
+  }
+  expect_lp(mp("x^2 + y^2 - 1"), 0.05)
+  expect_lp(mp("x^2 + y^2 - 1"), 0.05, homo = FALSE)
+  expect_lp(mp("(x^2 + y^2)^2 - 2 (x^2 - y^2)"), 0.05)
+  expect_lp(mp(c("x^2 + y^2 - 1", "x - y")), 0.05)
+  expect_lp(mp(c("x^2 + y^2 + z^2 - 1", "z")), 0.05)
+  expect_lp(mp(c("x - 1", "y - 1", "x + y - 2")), 0.05)
 })

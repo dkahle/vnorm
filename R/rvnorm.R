@@ -28,15 +28,14 @@
 #' @param output One of `"simple"`, `"tibble"`, or `"stanfit"`.
 #' @param rejection If `TRUE`, rejection sampling is used.
 #' @param chains The number of Markov chains to run.
-#' @param cores The number of chains to run in parallel (CmdStan's
-#'   `parallel_chains`).
+#' @param cores The number of chains to run in parallel.
 #' @param warmup Number of warmup iterations per chain. By default this is
 #'   conservative and scales with the number of post-warmup draws per chain.
 #' @param inc_warmup If `TRUE`, the MCMC warmup steps are included in the
 #'   output.
-#' @param thin Thinning interval passed to CmdStan. Sampling runs `thin` times
+#' @param thin Thinning interval passed to Stan. Sampling runs `thin` times
 #'   as many iterations, so `n` draws are still returned.
-#' @param adapt_delta,max_treedepth Conservative CmdStan sampling defaults.
+#' @param adapt_delta,max_treedepth Conservative Stan sampling defaults.
 #'   Pass smaller values only when you are comfortable with the resulting
 #'   diagnostics.
 #' @param homo If `TRUE`, sampling is from a homoskedastic variety normal
@@ -66,23 +65,18 @@
 #'   see examples. If a single number, a box window `(-w, w)` is applied to all
 #'   variables. With `rejection = TRUE`, a missing `w` means `w = 1.25`, the
 #'   [rejection_sampler()] default.
-#' @param refresh CmdStan's `refresh`, which governs how often sampling
-#'   progress is reported.
-#' @param pre_compiled If `TRUE` (the default), sample with a Stan model
-#'   compiled when vnorm was installed whenever one covers the request: a
-#'   single polynomial in at most three variables (counting `vars`) of total
-#'   degree at most three, with no window or the same window `(-a, a)` on
-#'   every variable. Other requests, and installations without these models,
-#'   compile a model for `poly`.
+#' @param refresh How many iterations pass between reports of sampling
+#'   progress; 0 or less reports none.
+#' @param pre_compiled,user_compiled Deprecated and ignored: every model now
+#'   starts sampling without being compiled.
 #' @param code_only If `TRUE`, only formulate and return Stan code.
-#' @param ... Additional arguments passed to the CmdStan model's `$sample()`
-#'   method.
-#' @param user_compiled If `TRUE`, use a user-compiled Stan program produced by
-#'   [compile_stan_code()]. Defaults to `FALSE`.
+#' @param ... Additional arguments passed to the `$sample()` method of
+#'   [stanli::cstan_model()], such as `init`, `metric`, or `step_size`.
 #' @param show_messages If `TRUE`, Stan sampler messages are shown.
-#' @param seed Optional integer seed passed to CmdStan's sampler for
-#'   reproducibility. When `seed` is `NULL`, cmdstanr draws one from R's
+#' @param seed Optional integer seed, from 0 to `2^31 - 1`, passed to Stan's
+#'   sampler for reproducibility. When `seed` is `NULL`, one is drawn from R's
 #'   random number generator, so `set.seed()` also makes runs reproducible.
+#'   Draws for a given seed can change with the version of stanli.
 #' @details Variable columns in `"simple"` and `"tibble"` output appear in
 #'   sorted variable order (`sort(vars)`), regardless of the order in which
 #'   variables appear in the polynomial's terms.
@@ -131,12 +125,18 @@
 #'   available. A given `seed` also seeds the noise and the correction for
 #'   repeated factors, without changing R's random number stream.
 #'
+#'   Stan programs use the variables' own names, except for names that Stan
+#'   reserves, such as `data`, or that the program uses itself, such as `g`.
+#'   Those get the suffix `_v`, which only `code_only = TRUE` and
+#'   `output = "stanfit"` show.
+#'
 #' @name rvnorm
 #' @return Either (1) a data frame whose rows are the individual draws from the
 #'   distribution, (2) a [tbl_df-class] object with the draws along with
 #'   additional information (with `noise = "domain"`, the points on the
-#'   variety as `<var>_proj` columns), or (3) an object of class
-#'   `CmdStanMCMC`.
+#'   variety as `<var>_proj` columns), or (3) stanli's fit object, a
+#'   `stanli_cstanfit` with methods such as `$draws()` and `$summary()` (see
+#'   [stanli::as_cstanfit()]).
 #' @examples
 #'
 #'
@@ -442,7 +442,7 @@ rvnorm <- function(
   verbose = FALSE, cores = min(chains, getOption("mc.cores", 1L)),
   homo = TRUE, noise = c("codomain", "domain", "none"), pilot_sd = NULL,
   w, vars, numerator, denominator, refresh = 0L,
-  code_only = FALSE, pre_compiled = TRUE, user_compiled = FALSE,
+  code_only = FALSE, pre_compiled, user_compiled,
   show_messages = FALSE, seed = NULL, ...
 ) {
 
@@ -477,12 +477,6 @@ rvnorm <- function(
   if (!is.logical(code_only) || length(code_only) != 1L || is.na(code_only)) {
     stop("`code_only` must be TRUE or FALSE.", call. = FALSE)
   }
-  if (!is.logical(pre_compiled) || length(pre_compiled) != 1L || is.na(pre_compiled)) {
-    stop("`pre_compiled` must be TRUE or FALSE.", call. = FALSE)
-  }
-  if (!is.logical(user_compiled) || length(user_compiled) != 1L || is.na(user_compiled)) {
-    stop("`user_compiled` must be TRUE or FALSE.", call. = FALSE)
-  }
   if (!is.logical(show_messages) || length(show_messages) != 1L || is.na(show_messages)) {
     stop("`show_messages` must be TRUE or FALSE.", call. = FALSE)
   }
@@ -507,13 +501,20 @@ rvnorm <- function(
       call. = FALSE
     )
   }
+  if (!missing(pre_compiled) || !missing(user_compiled)) {
+    warning(
+      "`pre_compiled` and `user_compiled` are deprecated and ignored; ",
+      "models no longer need compiling.",
+      call. = FALSE
+    )
+  }
   vars_arg <- if (missing(vars)) NULL else vars
 
   if (is.character(poly)) {
     poly <- mp(poly)
   }
   # an mpolyList of one polynomial is that polynomial, as in pdvnorm(), so
-  # the single-polynomial programs and templates serve it
+  # the single-polynomial programs serve it
   if (is.mpolyList(poly) && length(poly) == 1L) {
     poly <- poly[[1]]
   }
@@ -551,8 +552,7 @@ rvnorm <- function(
         chains = chains, warmup = warmup, thin = thin,
         adapt_delta = adapt_delta, max_treedepth = max_treedepth,
         verbose = verbose, cores = cores, refresh = refresh,
-        code_only = code_only, pre_compiled = pre_compiled,
-        user_compiled = user_compiled, show_messages = show_messages
+        code_only = code_only, show_messages = show_messages
       ),
       if (!is.null(vars_arg)) list(vars = vars_arg),
       list(...)
@@ -592,8 +592,6 @@ rvnorm <- function(
     return(sample)
   }
 
-  output_needs_rewriting <- FALSE
-
   if (is.mpoly(poly)) {
     n_eqs <- 1L
   } else if (is.mpolyList(poly)) {
@@ -608,12 +606,9 @@ rvnorm <- function(
   if (n_vars == 0L) {
     stop("`poly` must contain at least one variable.", call. = FALSE)
   }
-  # variables to sample (output names, fixed before any x/y/z remapping
-  # below), which `vars` can extend past those of poly
+  # variables to sample, which `vars` can extend past those of poly
   sample_vars <- rvnorm_resolve_vars(vars_arg, poly)
   extra_vars <- setdiff(sample_vars, mpoly::vars(poly))
-  # the model's names for sample_vars; the templates rename them
-  stan_vars <- sample_vars
   w_supplied <- !missing(w)
   if (w_supplied) {
     w_info <- rvnorm_normalize_window(w, sample_vars)
@@ -647,48 +642,17 @@ rvnorm <- function(
     n_eqs = n_eqs
   )
   sigma_stan <- scale_info$si
-  if (user_compiled && !rvnorm_is_scalar(sigma_stan)) {
-    stop(
-      "`user_compiled = TRUE` currently supports only scalar `sd` or scalar `Sigma`.",
-      call. = FALSE
-    )
-  }
-
-  if (w_supplied && !w_is_scalar && (pre_compiled || user_compiled)) {
-    if (isTRUE(verbose)) {
-      message("non-scalar `w` requires generated Stan code; falling back to regular rvnorm sampling")
-    }
-    pre_compiled <- FALSE
-    user_compiled <- FALSE
-  }
-  if (length(extra_vars) > 0L && user_compiled) {
-    if (isTRUE(verbose)) {
-      message("compile_stan_code() models sample only the variables of `poly`; ignoring `user_compiled`")
-    }
-    user_compiled <- FALSE
-  }
 
   if (isTRUE(verbose) && refresh == 0L) {
     refresh <- max(ceiling(n / 10), 1L)
   }
 
-  if (
-    n_eqs > 1 ||
-      length(sample_vars) > 3 ||
-      base::max(mpoly::totaldeg(poly)) > 3
-  ) {
-    # precompiled binaries only cover a small catalog of low-degree templates
-    pre_compiled <- FALSE
+  stan_code <- if (w_supplied) {
+    create_stan_code(poly, sigma_stan, n_eqs, w, homo, sample_vars)
+  } else {
+    create_stan_code(poly, sigma_stan, n_eqs, homo = homo, vars = sample_vars)
   }
-
-  if (code_only) {
-    stan_code <- if (w_supplied) {
-      create_stan_code(poly, sigma_stan, n_eqs, w, homo, sample_vars)
-    } else {
-      create_stan_code(poly, sigma_stan, n_eqs, homo = homo, vars = sample_vars)
-    }
-    return(stan_code)
-  }
+  if (code_only) return(stan_code)
 
   # the programs solve with J (J \ g, J*J', or J'*J), which fails everywhere
   # when the equations are dependent
@@ -701,103 +665,11 @@ rvnorm <- function(
     )
   }
 
-  if (user_compiled) {
-    # look up a previously compiled user template from the internal cache
-    model_name <- generate_model_name(
-      poly = poly, homo = homo, windowed = w_supplied
-    )
-    compiled_stan_info <- get_compiled_stan_info()
-    if (nrow(compiled_stan_info) == 0) {
-      stop(
-        "No compiled model cache found. Run compile_stan_code() first.",
-        call. = FALSE
-      )
-    }
-
-    model_path <- compiled_stan_info$path[compiled_stan_info$name == model_name]
-    if (length(model_path) == 0) {
-      stop(
-        "Requested compiled model not found in cache. ",
-        "Run compile_stan_code() for this polynomial first.",
-        call. = FALSE
-      )
-    }
-
-    model <- cmdstan_model(model_path[1])
-    stan_data <- get_coefficients_data(poly)
-    stan_data <- if (!w_supplied) {
-      c(stan_data, "si" = sigma_stan)
-    } else {
-      c(stan_data, "w" = w, "si" = sigma_stan)
-    }
-  } else if (pre_compiled) {
-    poly_original <- poly
-    output_needs_rewriting_original <- output_needs_rewriting
-    # remap variable names to x/y/z because shipped models are keyed that way
-    list_for_transformation <- check_and_replace_vars(poly_original, sample_vars)
-    if (!is.null(unlist(list_for_transformation$mapping))) {
-      poly <- list_for_transformation$polynomial
-      var_info <- list_for_transformation$mapping
-      output_needs_rewriting <- TRUE
-    }
-
-    deg <- mpoly::totaldeg(poly)
-    # the template for all sampled variables; the coefficients of terms in
-    # variables poly does not involve are 0
-    num_of_vars <- length(sample_vars)
-    stan_file_name <- paste(
-      num_of_vars,
-      deg,
-      if (homo) "vn" else "hvn",
-      sep = "_"
-    )
-    if (w_supplied) {
-      stan_file_name <- paste(stan_file_name, "w", sep = "_")
-    }
-
-    model <- tryCatch(
-      instantiate::stan_package_model(
-        name = stan_file_name,
-        package = "vnorm"
-      ),
-      error = function(e) NULL
-    )
-    if (!model_has_usable_executable(model)) {
-      rvnorm_note_missing_templates()
-      poly <- poly_original
-      output_needs_rewriting <- output_needs_rewriting_original
-      stan_code <- if (w_supplied) {
-        create_stan_code(poly, sigma_stan, n_eqs, w, homo, sample_vars)
-      } else {
-        create_stan_code(poly, sigma_stan, n_eqs, homo = homo, vars = sample_vars)
-      }
-      stan_file <- write_stan_file(stan_code)
-      model <- cmdstan_model(stan_file)
-      stan_data <- list("si" = sigma_stan)
-    } else {
-      stan_vars <- c("x", "y", "z")[seq_len(num_of_vars)]
-      stan_data <- make_coefficients_data(poly, num_of_vars, deg)
-      stan_data <- if (!w_supplied) {
-        c(stan_data, "si" = sigma_stan)
-      } else {
-        c(stan_data, "w" = w, "si" = sigma_stan)
-      }
-    }
-  } else {
-    # fall back to generating and compiling a temporary Stan model
-    stan_code <- if (w_supplied) {
-      create_stan_code(poly, sigma_stan, n_eqs, w, homo, sample_vars)
-    } else {
-      create_stan_code(poly, sigma_stan, n_eqs, homo = homo, vars = sample_vars)
-    }
-    stan_file <- write_stan_file(stan_code)
-    model <- cmdstan_model(stan_file)
-    stan_data <- list("si" = sigma_stan)
-  }
-
   sample_args <- list(
-    data = write_stan_data(stan_data),
-    refresh = refresh,
+    data = list(si = sigma_stan),
+    # negative values, which turned CmdStan's reports off, are an error in
+    # stanli
+    refresh = max(0L, as.integer(refresh)),
     iter_warmup = warmup,
     # thin = k keeps every k-th iteration, so run k times as many to return n
     iter_sampling = ceiling(n * thin / chains),
@@ -808,62 +680,42 @@ rvnorm <- function(
     thin = thin,
     save_warmup = inc_warmup,
     show_messages = show_messages,
+    seed = seed,
     ...
   )
-  # seed is injected separately to avoid passing NULL to cmdStan
-  if (!is.null(seed)) sample_args$seed <- seed
-  # cmdstanr names output files after the minute and a draw from R's RNG,
-  # so runs after the same set.seed() shared them, and garbage collecting
-  # the first run's fit deleted the second's files before they were read.
-  # tempfile() names do not depend on R's RNG
-  if (is.null(sample_args$output_basename)) {
-    sample_args$output_basename <- basename(tempfile("vnorm-"))
-  }
-  samps <- do.call(model$sample, sample_args)
-
-  if (output == "simple") {
-    df <- as.data.frame(samps$draws(format = "df", inc_warmup = inc_warmup))
-    if (!inc_warmup) df <- tail(df, n)
-    df <- df[, stan_vars, drop = FALSE]
-    row.names(df) <- NULL
-    if (output_needs_rewriting) {
-      df <- rename_output_df(df, replacement_list = var_info)
-    }
-    # match the package-wide sorted variable-order convention
-    df <- df[, sort(names(df)), drop = FALSE]
-    return(df)
-  }
-
-  if (output == "tibble") {
-    df <- as.data.frame(samps$draws(format = "df", inc_warmup = inc_warmup))
-    if (!inc_warmup) df <- tail(df, n)
-    row.names(df) <- NULL
-    # move the log-density diagnostic column to the end, by name
-    if ("lp__" %in% names(df)) {
-      df <- df[, c(setdiff(names(df), "lp__"), "lp__"), drop = FALSE]
-    }
-    if (output_needs_rewriting) {
-      df <- rename_output_df(df, replacement_list = var_info)
-    }
-    # variable columns first in sorted order, then the model's other
-    # quantities (g, ndg, ...) in Stan's order, then sampler diagnostics
-    diag_cols <- intersect(names(df), c(".chain", ".iteration", ".draw", "lp__"))
-    var_cols <- intersect(sample_vars, names(df))
-    other_cols <- setdiff(names(df), c(var_cols, diag_cols))
-    df <- df[, c(var_cols, other_cols, diag_cols), drop = FALSE]
-    return(tibble::as_tibble(df))
-  }
+  samps <- do.call(cstan_model(stan_code)$sample, sample_args)
+  # the program's names for the variables
+  stan_vars <- stan_var_names(sample_vars)
 
   if (output == "stanfit") {
-    if (output_needs_rewriting) {
+    renamed <- stan_vars[stan_vars != sample_vars]
+    if (length(renamed) > 0L) {
       message(
-        "The stanfit object has variable names as x,y,z instead of the ones ",
-        "on the polynomial. Don't use pre-compiled model if you need output ",
-        "names to match your polynomial."
+        "Stan programs cannot use every variable name; the fit has ",
+        paste0("`", renamed, "` for `", names(renamed), "`", collapse = ", "), "."
       )
     }
     return(samps)
   }
+
+  df <- stanfit_draws(samps, stan_vars, inc_warmup)
+  if (!inc_warmup) df <- tail(df, n)
+  row.names(df) <- NULL
+  # sample_vars is sorted, the package-wide variable-order convention
+  if (output == "simple") return(df[, sample_vars, drop = FALSE])
+
+  # variable columns first, then the model's other quantities (g, ndg, ...) in
+  # Stan's order, then sampler diagnostics
+  diag_cols <- intersect(c(".chain", ".iteration", ".draw", "lp__"), names(df))
+  other_cols <- setdiff(names(df), c(sample_vars, diag_cols))
+  tibble::as_tibble(df[, c(sample_vars, other_cols, diag_cols), drop = FALSE])
+}
+
+stanfit_draws <- function(fit, stan_vars, inc_warmup = FALSE) {
+  # a fit's draws as a data frame, under the variables' own names. $draws()
+  # needs posterior, which stanli only suggests, so vnorm imports it
+  df <- as.data.frame(fit$draws(format = "draws_df", inc_warmup = inc_warmup))
+  restore_var_names(df, stan_vars)
 }
 
 rvnorm_validate_positive_integer <- function(x, label) {
@@ -989,38 +841,4 @@ rvnorm_resolve_scale <- function(poly, sd, Sigma, has_sd, homo, n_vars, n_eqs) {
     )
   }
   list(si = diag(as.numeric(sd)^2), target_dim = target_dim)
-}
-
-rvnorm_note_missing_templates <- function() {
-  # installations can lack the template binaries (R CMD check skips them, as
-  # do VNORM_PRECOMPILE_STAN=false and a failed compile), and rvnorm() then
-  # compiles every model; say so once per session
-  if (isTRUE(.vnorm_state$noted_missing_templates)) return(invisible(FALSE))
-  .vnorm_state$noted_missing_templates <- TRUE
-  message(
-    "vnorm's pre-compiled Stan models are not installed, so rvnorm() ",
-    "compiles a model instead, which is slower. Reinstalling vnorm with ",
-    "CmdStan available builds them. This message is shown once per session."
-  )
-  invisible(TRUE)
-}
-
-model_has_usable_executable <- function(model) {
-  if (is.null(model)) return(FALSE)
-
-  exe_ref <- model$exe_file
-  if (is.null(exe_ref)) {
-    # test doubles may only provide a sample() method; treat those as usable
-    return(is.function(model$sample))
-  }
-
-  exe_path <- tryCatch(
-    if (is.function(exe_ref)) exe_ref() else exe_ref,
-    error = function(e) NULL
-  )
-
-  is.character(exe_path) &&
-    length(exe_path) >= 1 &&
-    nzchar(exe_path[[1]]) &&
-    file.exists(exe_path[[1]])
 }

@@ -1,6 +1,6 @@
-fake_cmdstan_fit <- function(draws_df) {
+fake_fit <- function(draws_df) {
   list(
-    draws = function(format = "df", inc_warmup = FALSE) {
+    draws = function(format = "draws_df", inc_warmup = FALSE) {
       draws_df
     }
   )
@@ -23,7 +23,7 @@ test_that("variety_solve returns rounded posterior means using rvnorm samples", 
   fake_df <- data.frame(x = c(0.11, 0.09, 0.10), lp__ = c(0, 0, 0))
 
   testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(fake_df),
+    rvnorm = function(...) fake_fit(fake_df),
     .package = "vnorm"
   )
 
@@ -39,7 +39,7 @@ test_that("variety_solve treats a single mpoly as one equation", {
   fake_df <- data.frame(x = c(1.01, 0.99, 1.00), lp__ = c(0, 0, 0))
 
   testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(fake_df),
+    rvnorm = function(...) fake_fit(fake_df),
     .package = "vnorm"
   )
 
@@ -59,7 +59,7 @@ test_that("variety_solve honors vars when extracting draw columns", {
   )
 
   testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(fake_df),
+    rvnorm = function(...) fake_fit(fake_df),
     .package = "vnorm"
   )
 
@@ -72,7 +72,7 @@ test_that("variety_solve honors vars when extracting draw columns", {
 test_that("variety_solve can return both stanfit and results", {
   p <- mp("x")
   fake_df <- data.frame(x = c(1.01, 0.99), lp__ = c(0, 0))
-  fake_fit <- fake_cmdstan_fit(fake_df)
+  fake_fit <- fake_fit(fake_df)
 
   testthat::local_mocked_bindings(
     rvnorm = function(...) fake_fit,
@@ -96,7 +96,7 @@ test_that("variety_solve mpolyList returns correct posterior means", {
   )
 
   testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(fake_df),
+    rvnorm = function(...) fake_fit(fake_df),
     .package = "vnorm"
   )
 
@@ -111,7 +111,7 @@ test_that("variety_solve stanfit=TRUE with mpolyList returns list", {
   fake_df <- data.frame(
     x = c(1.01, 0.99), y = c(-2.01, -1.99), lp__ = c(0, 0)
   )
-  fake_fit <- fake_cmdstan_fit(fake_df)
+  fake_fit <- fake_fit(fake_df)
 
   testthat::local_mocked_bindings(
     rvnorm = function(...) fake_fit,
@@ -130,7 +130,7 @@ test_that("variety_solve sig_digit parameter controls rounding", {
   fake_df <- data.frame(x = c(0.12345, 0.12355), lp__ = c(0, 0))
 
   testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(fake_df),
+    rvnorm = function(...) fake_fit(fake_df),
     .package = "vnorm"
   )
 
@@ -149,7 +149,7 @@ test_that("variety_solve can average a subset of the variables", {
   )
 
   testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(fake_df),
+    rvnorm = function(...) fake_fit(fake_df),
     .package = "vnorm"
   )
 
@@ -158,51 +158,25 @@ test_that("variety_solve can average a subset of the variables", {
   expect_equal(unname(out), 0)
 })
 
-test_that("variety_solve maps precompiled x/y/z draws back to variable names", {
-  # rvnorm()'s precompiled path returns a fit whose single-polynomial
-  # variables are renamed to x/y/z
-  p <- mp("t^2 - 2 t + 1")
-  fake_df <- data.frame(x = c(1.01, 0.99), lp__ = c(0, 0))
-
-  testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(fake_df),
-    .package = "vnorm"
-  )
-
-  out <- variety_solve(p, n = 2, sig_digit = 2)
-  expect_named(out, "t")
-  expect_equal(unname(out), 1)
-})
-
-test_that("variety_solve reads variables named like template quantities", {
-  # the precompiled fit also holds the template's g, ndg, and dgx; a variable
-  # with one of those names must still be read from the sampled x column
-  template_df <- data.frame(
-    x = c(0.99, 1.01), g = c(-0.01, 0.01), ndg = c(2, 2), dgx = c(2, 2),
-    lp__ = c(0, 0)
-  )
-  testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(template_df),
-    .package = "vnorm"
-  )
-  for (v in c("g", "ndg", "dgx")) {
+test_that("variety_solve reads variables the program renames", {
+  # the program's g and ndg are not the variables of those names
+  for (v in c("g", "ndg", "data")) {
+    fake_df <- data.frame(
+      v = c(0.99, 1.01), g = c(-0.01, 0.01), ndg = c(2, 2), lp__ = c(0, 0)
+    )
+    names(fake_df)[1] <- paste0(v, "_v")
+    testthat::local_mocked_bindings(
+      rvnorm = function(...) fake_fit(fake_df),
+      .package = "vnorm"
+    )
     out <- variety_solve(mp(paste(v, "- 1")), n = 2, sig_digit = 2)
     expect_named(out, v)
     expect_equal(unname(out), 1)
   }
 })
 
-test_that("variety_solve keeps generated-code draws under their own names", {
-  # generated Stan code samples the polynomial's variables directly
-  generated_df <- data.frame(
-    t = c(0.99, 1.01), g = c(-0.01, 0.01), ndg = c(1, 1), lp__ = c(0, 0)
-  )
-  testthat::local_mocked_bindings(
-    rvnorm = function(...) fake_cmdstan_fit(generated_df),
-    .package = "vnorm"
-  )
-
-  out <- variety_solve(mp("t - 1"), n = 2, sig_digit = 2)
-  expect_named(out, "t")
-  expect_equal(unname(out), 1)
+test_that("variety_solve solves with stanli", {
+  if (!stanli::stanli_available()) skip("stanli's runtime is not available")
+  out <- variety_solve(mp(c("x + y - 3", "x - y - 1")), n = 4000, sd = 0.01, sig_digit = 2, seed = 1)
+  expect_equal(out, c(x = 2, y = 1), tolerance = 0.01)
 })

@@ -17,12 +17,12 @@
 #' @param inc_warmup Logical; include warmup draws when extracting (default:
 #'   `FALSE`).
 #' @param show_message Logical; show Stan sampling messages (default: `FALSE`).
-#' @param stanfit Logical; if `TRUE`, return both the `CmdStanMCMC` fit and the
+#' @param stanfit Logical; if `TRUE`, return both stanli's fit and the
 #'   solution (default: `FALSE`).
 #' @param ... Additional arguments passed to [rvnorm()].
 #'
 #' @return If `stanfit = FALSE`, a named numeric vector of rounded posterior
-#'   means. If `stanfit = TRUE`, a list with `stanfit` (a `CmdStanMCMC` object)
+#'   means. If `stanfit = TRUE`, a list with `stanfit` (a `stanli_cstanfit`)
 #'   and `results` (the vector).
 #'
 #' @examples
@@ -69,17 +69,9 @@ variety_solve <- function(polylist,
     ...
   )
 
-  df <- as.data.frame(samps$draws(format = "df", inc_warmup = inc_warmup))
-  # rvnorm()'s precompiled single-polynomial path samples in x/y/z, so take
-  # the coordinates from those columns under the polynomial's own variable
-  # names; a variable can share its name with another template quantity
-  # (g, ndg, dgx), and generated code never has x/y/z columns besides the
-  # variables themselves
-  var_map <- if (is.mpoly(polylist)) check_and_replace_vars(polylist)$mapping
-  if (length(var_map) > 0L && all(names(var_map) %in% names(df))) {
-    df <- df[, names(var_map), drop = FALSE]
-    names(df) <- unlist(var_map, use.names = FALSE)
-  }
+  # the fit has the program's names for the variables
+  stan_vars <- stan_var_names(sort(mpoly::vars(polylist)))
+  df <- stanfit_draws(samps, stan_vars, inc_warmup)
   missing_vars <- setdiff(vars, names(df))
   if (length(missing_vars) > 0L) {
     stop(

@@ -35,14 +35,14 @@ variety_solve(
 
 \item{show_message}{Logical; show Stan sampling messages (default: \code{FALSE}).}
 
-\item{stanfit}{Logical; if \code{TRUE}, return both the \code{CmdStanMCMC} fit and the
+\item{stanfit}{Logical; if \code{TRUE}, return both stanli's fit and the
 solution (default: \code{FALSE}).}
 
 \item{...}{Additional arguments passed to \code{\link[=rvnorm]{rvnorm()}}.}
 }
 \value{
 If \code{stanfit = FALSE}, a named numeric vector of rounded posterior
-means. If \code{stanfit = TRUE}, a list with \code{stanfit} (a \code{CmdStanMCMC} object)
+means. If \code{stanfit = TRUE}, a list with \code{stanfit} (a \code{stanli_cstanfit})
 and \code{results} (the vector).
 }
 \description{

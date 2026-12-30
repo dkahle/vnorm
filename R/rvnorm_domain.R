@@ -381,8 +381,7 @@ rvnorm_none_scale <- function(sd, Sigma, pilot_sd) {
 rvnorm_widen_window <- function(window, vars, poly_vars, margin) {
   # a window from rvnorm_normalize_window(), widened by margin in the
   # variables poly involves. Projection does not move the others, so they
-  # keep their bounds, which turns a scalar window into per-variable bounds;
-  # without such variables it stays scalar, for the templates
+  # keep their bounds, which turns a scalar window into per-variable bounds
   if (window$scalar) {
     if (all(vars %in% poly_vars)) return(window$value + margin)
     bounds <- rep(list(c(-window$value, window$value)), length(vars))

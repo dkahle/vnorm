@@ -1,7 +1,7 @@
 #' @import mpoly
 #' @importFrom ggplot2 aes ggproto Stat GeomPath layer after_stat
-#' @importFrom cmdstanr write_stan_file cmdstan_model
-#' @importFrom instantiate stan_package_model
+#' @importFrom posterior as_draws_df
+#' @importFrom stanli cstan_model
 #' @importFrom glue glue
 #' @importFrom tibble as_tibble tibble
 #' @importFrom stats coef deriv optimize quantile reorder runif
