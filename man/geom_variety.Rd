@@ -19,6 +19,7 @@ stat_variety(
   ylim = NULL,
   shift = 0,
   projection = c("auto", "on", "off"),
+  method = c("quadtree", "trace", "grid", "triangles", "dual", "surface_nets", "project"),
   na.rm = FALSE,
   show.legend = NA,
   inherit.aes = TRUE
@@ -34,6 +35,7 @@ geom_variety(
   vary_color = FALSE,
   shift = 0,
   projection = c("auto", "on", "off"),
+  method = c("quadtree", "trace", "grid", "triangles", "dual", "surface_nets", "project"),
   na.rm = FALSE,
   show.legend = NA,
   inherit.aes = TRUE
@@ -55,9 +57,13 @@ geom_variety(
 polynomial(s) to plot.}
 
 \item{n}{Number of grid points used in both x and y directions when \code{nx} and
-\code{ny} are not supplied.}
+\code{ny} are not supplied. Components of the variety that fall between grid
+points can be missed; increase \code{n} to find them.}
 
-\item{nx, ny}{Number of grid points in the x and y directions.}
+\item{nx, ny}{Number of grid points in the x and y directions. The \code{"grid"}
+and \code{"triangles"} methods use this grid itself. The other methods search a
+square mesh at least as fine as the larger of the two, then follow the
+curves they find on a finer one.}
 
 \item{xlim, ylim}{Length-2 numeric vectors giving plotting limits. If not
 supplied, limits are taken from the plot scales.}
@@ -75,6 +81,9 @@ used, when the polynomial has no strict sign change on the plotting grid,
 or when the raw contour is noticeably off the zero set. For shifted
 repeated-factor cases, \code{geom_variety()} also prints a caution that the
 recovered contour may still miss branches.}
+
+\item{method}{How to trace the curves; see the \code{method} argument of
+\code{\link[isobandf:isolines_f]{isobandf::isolines_f()}}. The default, \code{"quadtree"}, suits most varieties.}
 
 \item{na.rm}{If \code{FALSE}, the default, missing values are removed with a warning. If
 \code{TRUE}, missing values are silently removed.}
@@ -113,9 +122,9 @@ linetype across an \code{mpolyList}.}
 Plot implicit polynomial varieties with \code{ggplot2}.
 }
 \details{
-\code{geom_variety()} extracts contour paths from a grid evaluation of the
-polynomial and, by default, projects those paths back onto \code{poly = 0} when
-that helps recover the intended zero set.
+\code{geom_variety()} traces the curve \code{poly = 0} with \code{\link[isobandf:isolines_f]{isobandf::isolines_f()}}
+and, by default, projects the traced paths back onto \code{poly = 0} when that
+helps recover the intended zero set, as when a \code{shift} is used.
 
 For an \code{mpolyList}, \code{geom_variety()} maps linetype to the polynomial label
 and adds a linetype scale for parsed legend labels. Single-polynomial layers

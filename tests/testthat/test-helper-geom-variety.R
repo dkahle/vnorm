@@ -19,8 +19,25 @@ test_that("geom_variety sign helpers ignore near-zero noise but detect real sign
   z_noise <- c(1e-20, 0, -1e-20, 2e-20)
   z_change <- c(-0.5, 0, 0.25)
 
-  expect_false(has_strict_sign_change(z_noise))
-  expect_true(has_strict_sign_change(z_change))
+  expect_false(has_strict_sign_change(z_noise, noise = 1e-16))
+  expect_true(has_strict_sign_change(z_change, noise = 1e-16))
+  expect_true(has_strict_sign_change(c(NA, Inf, -0.5, 0.25)))
+  expect_false(has_strict_sign_change(c(NA, -Inf, 0.25)))
+})
+
+test_that("rounding_noise separates squares from sign changes", {
+  grid <- expand.grid(x = seq(-2.2, 2.2, length.out = 101), y = seq(-2.2, 2.2, length.out = 101))
+  changes <- function(p) {
+    z <- poly_function(p, varorder = c("x", "y"))(as.matrix(grid))
+    has_strict_sign_change(z, rounding_noise(p, grid$x, grid$y))
+  }
+  # rounding takes this square to -4e-16, or so, on its line
+  square <- mp("0.1 x + 0.3 y - 0.07")^2
+  expect_false(changes(square))
+  expect_false(changes(square * -1e6))
+  # and this is -1 to 1e8, being negative only near its curve
+  expect_true(changes(mpoly::lissajous(5, 7, 0, 0)))
+  expect_true(changes(mp("x^2 + y^2 - 1") * 1e-12))
 })
 
 test_that("split_large_projected_jumps splits path groups at large jumps", {

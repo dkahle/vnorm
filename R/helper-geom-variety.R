@@ -1,9 +1,9 @@
 # geom_variety-specific helpers
 # keep generic ggplot/contour conversion utilities in helpers-ggplot2.R
-# (e.g., xyz_to_isolines(), iso_to_path(), ensure_nonempty_data())
+# (e.g., iso_to_path(), ensure_nonempty_data())
 
 poly_to_df <- function(poly, xlim, ylim, nx, ny, shift = 0) {
-  # evaluate polynomial on a regular x/y grid for contour extraction
+  # evaluate polynomial on a regular x/y grid for the sign diagnostics
   if (!is.mpoly(poly)) poly <- mp(poly)
   f <- poly_function(x = poly, varorder = c("x", "y"))
 
@@ -278,45 +278,100 @@ close_singular_endpoint_gaps <- function(df, poly, tol) {
   out
 }
 
-variety_paths_with_refinement <- function(
-    poly, rangex, rangey, nx, ny, shift, group
+trace_zero_set <- function(
+    poly, rangex, rangey, nx, ny, shift, method, extra_depth = 0L
   ) {
-  # retry at higher grid resolution if initial contours are fragmented
-  refinement_steps <- c(1L, 2L, 4L)
-  best_df <- tibble::tibble()
-
-  for (step in refinement_steps) {
-    dfxyz <- poly_to_df(
-      poly = poly,
-      xlim = rangex,
-      ylim = rangey,
-      nx = nx * step,
-      ny = ny * step,
-      shift = shift
-    )
-    isolines <- xyz_to_isolines(dfxyz, 0)
-    df <- iso_to_path(isolines, group)
-    best_df <- df
-
-    if (!is_fragmented_paths(df)) {
-      return(df)
-    }
+  # one level of an isolines object: the paths where poly + shift = 0
+  f <- poly_function(poly, varorder = c("x", "y"))
+  resolution <- if (method %in% c("grid", "triangles")) {
+    list(n = c(nx, ny) * 2L^extra_depth)
+  } else {
+    # polynomials are cheap, so search a mesh at least as fine as the grid; a
+    # coarser one would save little and could miss small components
+    depth <- as.integer(ceiling(log2(max(nx, ny, 2L) - 1)))
+    list(min_depth = depth, max_depth = min(depth + extra_depth, 20L))
   }
-
-  best_df
-}
-
-variety_paths_basic <- function(poly, rangex, rangey, nx, ny, shift, group) {
-  dfxyz <- poly_to_df(
-    poly = poly,
+  args <- list(
+    f = function(x, y) f(cbind(x, y)) + shift,
     xlim = rangex,
     ylim = rangey,
-    nx = nx,
-    ny = ny,
-    shift = shift
+    levels = 0,
+    method = method,
+    # 20 bisections leave linear interpolation nothing to correct
+    refine = 20L
   )
-  isolines <- xyz_to_isolines(dfxyz, 0)
-  iso_to_path(isolines, group)
+  do.call(isobandf::isolines_f, c(args, resolution))[[1]]
+}
+
+variety_paths_with_refinement <- function(
+    poly, rangex, rangey, nx, ny, shift, group, method = "quadtree"
+  ) {
+  # trace again more finely if the contours are fragmented
+  adaptive <- !method %in% c("grid", "triangles")
+  # following a contour below the search mesh is cheap for the adaptive
+  # methods. Shifted contours are projected and compared with one another
+  # afterward, which is not
+  base_depth <- if (adaptive && shift == 0) 2L else 0L
+
+  for (extra_depth in base_depth + 0:2) {
+    iso <- trace_zero_set(
+      poly = poly,
+      rangex = rangex,
+      rangey = rangey,
+      nx = nx,
+      ny = ny,
+      shift = shift,
+      method = method,
+      extra_depth = extra_depth
+    )
+    df <- iso_to_path(iso, group)
+    if (!is_fragmented_paths(df)) break
+  }
+
+  df
+}
+
+variety_paths <- function(
+    poly, rangex, rangey, nx, ny, shift, projection, group, method = "quadtree"
+  ) {
+  # the paths of one polynomial's variety, with diagnostics and cleanup
+  probe_grid <- effective_variety_grid(nx, ny, shift, FALSE)
+  probe <- poly_to_df(poly, rangex, rangey, probe_grid$nx, probe_grid$ny, shift = 0)
+  noise <- rounding_noise(poly, probe$x, probe$y)
+  check_sign_warning(probe$z + shift, shift, noise)
+  no_sign_change0 <- !has_strict_sign_change(probe$z, noise)
+  if (shift == 0 && no_sign_change0) {
+    message_no_zero_contour()
+    return(tibble::tibble())
+  }
+
+  grid <- effective_variety_grid(nx, ny, shift, no_sign_change0)
+  df <- variety_paths_with_refinement(
+    poly = poly,
+    rangex = rangex,
+    rangey = rangey,
+    nx = grid$nx,
+    ny = grid$ny,
+    shift = shift,
+    group = group,
+    method = method
+  )
+  if (should_project_contours(df, poly, projection, shift, no_sign_change0)) {
+    df <- snap_shifted_contours_to_variety(df, poly)
+    df <- postprocess_projected_paths(
+      df = df,
+      poly = poly,
+      rangex = rangex,
+      rangey = rangey,
+      nx = grid$nx,
+      ny = grid$ny,
+      shift = shift,
+      no_sign_change0 = no_sign_change0
+    )
+    emit_shifted_recovery_disclaimer(shift, projection, no_sign_change0)
+  }
+  df$polynomial <- as.character(mpoly_to_stan(poly))
+  df
 }
 
 should_project_contours <- function(df, poly, projection, shift, no_sign_change0) {
@@ -487,11 +542,7 @@ snap_shifted_contours_to_variety <- function(df, poly) {
       vals <- as.numeric(gfunc(x))
       if (!all(is.finite(vals))) break
 
-      grads <- t(vapply(
-        seq_len(nrow(x)),
-        function(i) as.numeric(dgfunc(x[i, ])),
-        numeric(2)
-      ))
+      grads <- dgfunc(x)
       g2 <- rowSums(grads * grads)
       g2_fin <- g2[is.finite(g2)]
       g2_scale <- if (length(g2_fin) > 0) max(1, max(g2_fin)) else 1
@@ -589,18 +640,31 @@ split_large_projected_jumps <- function(df) {
 
 # sign diagnostics for shifted contour guidance in geom_variety()
 
-has_strict_sign_change <- function(zvals) {
-  # true only when the field takes both positive and negative values,
-  # ignoring near-zero floating-point noise
-  z <- zvals[is.finite(zvals)]
-  if (length(z) == 0) return(FALSE)
-  scale_z <- max(abs(z), na.rm = TRUE)
-  tol <- 100 * sqrt(.Machine$double.eps) * max(1, scale_z)
-  any(z > tol, na.rm = TRUE) && any(z < -tol, na.rm = TRUE)
+rounding_noise <- function(poly, x, y) {
+  # a generous bound, at each point, on the rounding error in the polynomial's
+  # value. A square's computed values dip below zero by about this much. One
+  # tolerance for the whole window would not do: high-degree polynomials are so
+  # large in its corners that their real sign changes would look like noise
+  terms <- structure(
+    lapply(unclass(poly), function(term) {
+      term[["coef"]] <- abs(term[["coef"]])
+      term
+    }),
+    class = "mpoly"
+  )
+  size <- poly_function(terms, varorder = c("x", "y"))(cbind(abs(x), abs(y)))
+  1e3 * .Machine$double.eps * size
 }
 
-check_sign_warning <- function(zvals, shift) {
+has_strict_sign_change <- function(zvals, noise = 0) {
+  # true only when the field takes both positive and negative values,
+  # ignoring values within the noise of zero
+  any(is.finite(zvals) & zvals > noise) && any(is.finite(zvals) & zvals < -noise)
+}
+
+check_sign_warning <- function(zvals, shift, noise = 0) {
   # emit user guidance when grid values do not cross zero
+  if (has_strict_sign_change(zvals, noise)) return()
   z <- zvals[is.finite(zvals)]
   if (length(z) == 0) return()
   scale_z <- max(abs(z), na.rm = TRUE)

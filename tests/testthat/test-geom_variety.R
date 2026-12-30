@@ -214,8 +214,9 @@ test_that("shifted repeated crossings close back to the singular point", {
       )
   )$data[[1]]
 
+  # the projection stops once the polynomial, which is quartic here, vanishes
   r <- sqrt(dat$x^2 + dat$y^2)
-  expect_lt(min(r, na.rm = TRUE), 1e-6)
+  expect_lt(min(r, na.rm = TRUE), 1e-5)
 })
 
 test_that(
@@ -300,4 +301,85 @@ test_that("shift suggestion for repeated crossing polynomial is nonzero", {
 
 test_that("stat_variety errors clearly when poly is not supplied", {
   expect_error(stat_variety(), "`poly` must be supplied")
+})
+
+variety_data <- function(poly, ..., lim = c(-2, 2)) {
+  p <- ggplot() + geom_variety(poly = poly, xlim = lim, ylim = lim, ...)
+  suppressMessages(ggplot2::ggplot_build(p))$data[[1]]
+}
+
+farthest <- function(x, y, dat) {
+  # how far the points are from the nearest vertex, at worst
+  max(vapply(seq_along(x), function(i) {
+    min(sqrt((dat$x - x[i])^2 + (dat$y - y[i])^2))
+  }, 0))
+}
+
+test_that("geom_variety traces curves to rounding error without projecting", {
+  heart <- mp("(x^2 + y^2 - 1)^3 - x^2 y^3")
+  dat <- variety_data(heart, projection = "off")
+  f <- poly_function(heart, varorder = c("x", "y"))
+  expect_lt(max(abs(f(cbind(dat$x, dat$y)))), 1e-12)
+  expect_equal(length(unique(dat$group)), 1)
+})
+
+test_that("geom_variety searches as finely as its grid", {
+  # a circle, and an oval of radius 0.03 that a coarse search misses
+  p <- mp("(x^2 + y^2 - 1) ((x - 1.5)^2 + (y - 1.5)^2 - 0.0009)")
+  dat <- variety_data(p)
+  expect_equal(length(unique(dat$group)), 2)
+  expect_lt(farthest(1.53, 1.5, dat), 0.01)
+})
+
+test_that("geom_variety reaches cusps and crossings that miss the grid", {
+  cusp <- variety_data(mp("(y - 0.013)^2 - x^3"))
+  expect_lt(min(cusp$x), 0.02)
+  crossing <- variety_data(mp("(y - 0.0123) (x - 0.0217)"))
+  expect_lt(farthest(0.0217, 0.0123, crossing), 0.005)
+})
+
+test_that("geom_variety recovers all of a squared polynomial's variety", {
+  # these lost more than half of each curve when contoured on a fixed grid
+  heart <- mp("(x^2 + y^2 - 1)^3 - x^2 y^3")
+  ref <- variety_data(heart)
+  i <- seq(1, nrow(ref), by = 10)
+  dat <- variety_data(heart^2, shift = -1e-4)
+  expect_lt(farthest(ref$x[i], ref$y[i], dat), 0.03)
+
+  lissajous <- mpoly::lissajous(3, 4, 0, 0)
+  dat <- variety_data(lissajous^2, shift = -0.01)
+  ref <- variety_data(lissajous)
+  i <- seq(1, nrow(ref), by = 20)
+  expect_lt(farthest(ref$x[i], ref$y[i], dat), 0.03)
+})
+
+test_that("geom_variety traces with each of isobandf's methods", {
+  methods <- eval(formals(geom_variety)$method)
+  expect_setequal(methods, eval(formals(isobandf::isolines_f)$method))
+  t <- seq(0, 2 * pi, length.out = 100)
+  for (method in methods) {
+    dat <- variety_data(mp("x^2 + y^2 - 1"), method = method)
+    expect_equal(length(unique(dat$group)), 1, info = method)
+    expect_lt(farthest(cos(t), sin(t), dat), 0.03)
+    expect_lt(max(abs(dat$x^2 + dat$y^2 - 1)), 1e-3)
+  }
+  expect_error(geom_variety(poly = mp("x"), method = "nope"), "should be one of")
+  expect_error(stat_variety(poly = mp("x"), method = "nope"), "should be one of")
+})
+
+test_that("geom_variety's grid methods use nx and ny", {
+  vertical <- variety_data(mp("x - 0.5"), method = "grid", nx = 20, ny = 31)
+  expect_equal(nrow(vertical), 31)
+  horizontal <- variety_data(mp("y - 0.5"), method = "grid", nx = 20, ny = 31)
+  expect_equal(nrow(horizontal), 20)
+})
+
+test_that("geom_variety draws high-degree curves", {
+  # its values reach 1e8 in the corners, beside which -1 looked like noise
+  lissajous <- mpoly::lissajous(5, 7, 0, 0)
+  p <- ggplot() + geom_variety(poly = lissajous, xlim = c(-2, 2), ylim = c(-2, 2))
+  expect_no_message(built <- ggplot2::ggplot_build(p))
+  dat <- built$data[[1]]
+  expect_equal(range(dat$x), c(-1, 1), tolerance = 1e-3)
+  expect_equal(range(dat$y), c(-1, 1), tolerance = 1e-3)
 })

@@ -2,9 +2,9 @@
 #'
 #' Plot implicit polynomial varieties with `ggplot2`.
 #'
-#' `geom_variety()` extracts contour paths from a grid evaluation of the
-#' polynomial and, by default, projects those paths back onto `poly = 0` when
-#' that helps recover the intended zero set.
+#' `geom_variety()` traces the curve `poly = 0` with [isobandf::isolines_f()]
+#' and, by default, projects the traced paths back onto `poly = 0` when that
+#' helps recover the intended zero set, as when a `shift` is used.
 #'
 #' For an `mpolyList`, `geom_variety()` maps linetype to the polynomial label
 #' and adds a linetype scale for parsed legend labels. Single-polynomial layers
@@ -44,8 +44,12 @@
 #' @param position Position adjustment for the layer.
 #' @param ... Additional parameters forwarded to [ggplot2::layer()].
 #' @param n Number of grid points used in both x and y directions when `nx` and
-#'   `ny` are not supplied.
-#' @param nx,ny Number of grid points in the x and y directions.
+#'   `ny` are not supplied. Components of the variety that fall between grid
+#'   points can be missed; increase `n` to find them.
+#' @param nx,ny Number of grid points in the x and y directions. The `"grid"`
+#'   and `"triangles"` methods use this grid itself. The other methods search a
+#'   square mesh at least as fine as the larger of the two, then follow the
+#'   curves they find on a finer one.
 #' @param xlim,ylim Length-2 numeric vectors giving plotting limits. If not
 #'   supplied, limits are taken from the plot scales.
 #' @param poly An `mpoly` or `mpolyList` object describing the implicit
@@ -62,6 +66,8 @@
 #'   or when the raw contour is noticeably off the zero set. For shifted
 #'   repeated-factor cases, `geom_variety()` also prints a caution that the
 #'   recovered contour may still miss branches.
+#' @param method How to trace the curves; see the `method` argument of
+#'   [isobandf::isolines_f()]. The default, `"quadtree"`, suits most varieties.
 #' @param vary_color Logical. If `TRUE`, map colour to the polynomial label so
 #'   users can control per-polynomial colours with `scale_colour_*()`.
 #'   Defaults to `FALSE`, which keeps a constant line colour and varies only
@@ -203,6 +209,9 @@ stat_variety <- function(
     ylim = NULL,
     shift = 0,
     projection = c("auto", "on", "off"),
+    method = c(
+      "quadtree", "trace", "grid", "triangles", "dual", "surface_nets", "project"
+    ),
     na.rm = FALSE,
     show.legend = NA,
     inherit.aes = TRUE
@@ -213,6 +222,7 @@ stat_variety <- function(
   }
   if (is.null(data)) data <- ensure_nonempty_data
   projection <- match.arg(projection)
+  method <- match.arg(method)
 
   layer(
     data = data,
@@ -231,6 +241,7 @@ stat_variety <- function(
       ylim = ylim,
       shift = shift,
       projection = projection,
+      method = method,
       na.rm = na.rm,
       ...
     )
@@ -251,11 +262,14 @@ StatVariety <- ggproto(
   compute_group = function(
     self, data, scales, na.rm = FALSE,
     poly, n = 201, nx = n, ny = n, xlim = NULL, ylim = NULL,
-    shift = 0, projection = c("auto", "on", "off"), mul = .05
+    shift = 0, projection = c("auto", "on", "off"),
+    method = c(
+      "quadtree", "trace", "grid", "triangles", "dual", "surface_nets", "project"
+    ),
+    mul = .05
   ) {
     projection <- match.arg(projection)
-    nx_eff <- as.integer(nx)
-    ny_eff <- as.integer(ny)
+    method <- match.arg(method)
 
     rangex <- if (is.null(xlim)) {
       if (!is.null(scales$x)) scales$x$dimension() else c(-1, 1)
@@ -265,83 +279,27 @@ StatVariety <- ggproto(
       if (!is.null(scales$y)) scales$y$dimension() else c(-1, 1)
     } else scales::expand_range(ylim, mul = mul)
 
-    if (is.mpoly(poly)) {
-      probe_grid <- effective_variety_grid(nx_eff, ny_eff, shift, FALSE)
-      df0 <- poly_to_df(poly, rangex, rangey, probe_grid$nx, probe_grid$ny, shift = 0)
-      check_sign_warning(df0$z + shift, shift)
-      no_sign_change0 <- !has_strict_sign_change(df0$z)
-      grid_eff <- effective_variety_grid(nx_eff, ny_eff, shift, no_sign_change0)
-      nx_eff <- grid_eff$nx
-      ny_eff <- grid_eff$ny
-      if (shift == 0 && no_sign_change0) {
-        message_no_zero_contour()
-        return(tibble::tibble())
-      }
-      df <- variety_paths_with_refinement(
-        poly = poly,
+    paths <- function(p, group) {
+      variety_paths(
+        poly = p,
         rangex = rangex,
         rangey = rangey,
-        nx = nx_eff,
-        ny = ny_eff,
+        nx = as.integer(nx),
+        ny = as.integer(ny),
         shift = shift,
-        group = data$group[1]
+        projection = projection,
+        group = group,
+        method = method
       )
-      if (should_project_contours(df, poly, projection, shift, no_sign_change0)) {
-        df <- snap_shifted_contours_to_variety(df, poly)
-        df <- postprocess_projected_paths(
-          df = df,
-          poly = poly,
-          rangex = rangex,
-          rangey = rangey,
-          nx = nx_eff,
-          ny = ny_eff,
-          shift = shift,
-          no_sign_change0 = no_sign_change0
-        )
-        emit_shifted_recovery_disclaimer(shift, projection, no_sign_change0)
-      }
-      df$polynomial <- as.character(mpoly_to_stan(poly))
-      return(df)
+    }
+
+    if (is.mpoly(poly)) {
+      paths(poly, data$group[1])
     } else if (is.mpolyList(poly)) {
       # process each polynomial independently, then combine
-      data_list <- lapply(seq_along(poly), function(i) {
-        probe_grid <- effective_variety_grid(nx_eff, ny_eff, shift, FALSE)
-        df0 <- poly_to_df(poly[[i]], rangex, rangey, probe_grid$nx, probe_grid$ny, shift = 0)
-        check_sign_warning(df0$z + shift, shift)
-        no_sign_change0 <- !has_strict_sign_change(df0$z)
-        grid_eff <- effective_variety_grid(nx_eff, ny_eff, shift, no_sign_change0)
-        if (shift == 0 && no_sign_change0) {
-          message_no_zero_contour()
-          return(tibble::tibble())
-        }
-        df <- variety_paths_with_refinement(
-          poly = poly[[i]],
-          rangex = rangex,
-          rangey = rangey,
-          nx = grid_eff$nx,
-          ny = grid_eff$ny,
-          shift = shift,
-          group = paste0(data$group[1], "_", i)
-        )
-        if (should_project_contours(df, poly[[i]], projection, shift, no_sign_change0)) {
-          df <- snap_shifted_contours_to_variety(df, poly[[i]])
-          df <- postprocess_projected_paths(
-            df = df,
-            poly = poly[[i]],
-            rangex = rangex,
-            rangey = rangey,
-            nx = grid_eff$nx,
-            ny = grid_eff$ny,
-            shift = shift,
-            no_sign_change0 = no_sign_change0
-          )
-          emit_shifted_recovery_disclaimer(shift, projection, no_sign_change0)
-        }
-        df$polynomial <- as.character(mpoly_to_stan(poly[[i]]))
-        return(df)
-      })
-      combined_data <- dplyr::bind_rows(data_list)
-      return(combined_data)
+      dplyr::bind_rows(lapply(seq_along(poly), function(i) {
+        paths(poly[[i]], paste0(data$group[1], "_", i))
+      }))
     } else {
       stop("Input must be either an mpoly or mpolyList object.")
     }
@@ -378,12 +336,16 @@ geom_variety <- function(
     vary_color = FALSE,
     shift = 0,
     projection = c("auto", "on", "off"),
+    method = c(
+      "quadtree", "trace", "grid", "triangles", "dual", "surface_nets", "project"
+    ),
     na.rm = FALSE,
     show.legend = NA,
     inherit.aes = TRUE
 ) {
   # default to linetype differences; colour mapping is opt-in via vary_color
   projection <- match.arg(projection)
+  method <- match.arg(method)
   if (is.null(data)) {
     data <- ensure_nonempty_data
   }
@@ -422,6 +384,7 @@ geom_variety <- function(
       poly = poly,
       shift = shift,
       projection = projection,
+      method = method,
       na.rm = na.rm,
       ...
     )
