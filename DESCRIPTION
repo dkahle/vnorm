@@ -1,6 +1,6 @@
 Package: vnorm
 Title: Variety Normal Distribution
-Version: 0.1.0
+Version: 1.0.0
 Authors@R: c(
     person("Sonish", "Lamsal", email = "lamsal.sonish@gmail.com", role = "aut"),
     person("David", "Kahle", email = "david@kahle.io", role = c("aut", "cre"))
