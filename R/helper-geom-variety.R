@@ -336,9 +336,10 @@ variety_paths <- function(
   ) {
   # the paths of one polynomial's variety, with diagnostics and cleanup
   probe_grid <- effective_variety_grid(nx, ny, shift, FALSE)
-  z <- poly_to_df(poly, rangex, rangey, probe_grid$nx, probe_grid$ny, shift = 0)$z
-  check_sign_warning(z + shift, shift)
-  no_sign_change0 <- !has_strict_sign_change(z)
+  probe <- poly_to_df(poly, rangex, rangey, probe_grid$nx, probe_grid$ny, shift = 0)
+  noise <- rounding_noise(poly, probe$x, probe$y)
+  check_sign_warning(probe$z + shift, shift, noise)
+  no_sign_change0 <- !has_strict_sign_change(probe$z, noise)
   if (shift == 0 && no_sign_change0) {
     message_no_zero_contour()
     return(tibble::tibble())
@@ -639,18 +640,31 @@ split_large_projected_jumps <- function(df) {
 
 # sign diagnostics for shifted contour guidance in geom_variety()
 
-has_strict_sign_change <- function(zvals) {
-  # true only when the field takes both positive and negative values,
-  # ignoring near-zero floating-point noise
-  z <- zvals[is.finite(zvals)]
-  if (length(z) == 0) return(FALSE)
-  scale_z <- max(abs(z), na.rm = TRUE)
-  tol <- 100 * sqrt(.Machine$double.eps) * max(1, scale_z)
-  any(z > tol, na.rm = TRUE) && any(z < -tol, na.rm = TRUE)
+rounding_noise <- function(poly, x, y) {
+  # a generous bound, at each point, on the rounding error in the polynomial's
+  # value. A square's computed values dip below zero by about this much. One
+  # tolerance for the whole window would not do: high-degree polynomials are so
+  # large in its corners that their real sign changes would look like noise
+  terms <- structure(
+    lapply(unclass(poly), function(term) {
+      term[["coef"]] <- abs(term[["coef"]])
+      term
+    }),
+    class = "mpoly"
+  )
+  size <- poly_function(terms, varorder = c("x", "y"))(cbind(abs(x), abs(y)))
+  1e3 * .Machine$double.eps * size
 }
 
-check_sign_warning <- function(zvals, shift) {
+has_strict_sign_change <- function(zvals, noise = 0) {
+  # true only when the field takes both positive and negative values,
+  # ignoring values within the noise of zero
+  any(is.finite(zvals) & zvals > noise) && any(is.finite(zvals) & zvals < -noise)
+}
+
+check_sign_warning <- function(zvals, shift, noise = 0) {
   # emit user guidance when grid values do not cross zero
+  if (has_strict_sign_change(zvals, noise)) return()
   z <- zvals[is.finite(zvals)]
   if (length(z) == 0) return()
   scale_z <- max(abs(z), na.rm = TRUE)

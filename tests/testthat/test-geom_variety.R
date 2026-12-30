@@ -373,3 +373,13 @@ test_that("geom_variety's grid methods use nx and ny", {
   horizontal <- variety_data(mp("y - 0.5"), method = "grid", nx = 20, ny = 31)
   expect_equal(nrow(horizontal), 20)
 })
+
+test_that("geom_variety draws high-degree curves", {
+  # its values reach 1e8 in the corners, beside which -1 looked like noise
+  lissajous <- mpoly::lissajous(5, 7, 0, 0)
+  p <- ggplot() + geom_variety(poly = lissajous, xlim = c(-2, 2), ylim = c(-2, 2))
+  expect_no_message(built <- ggplot2::ggplot_build(p))
+  dat <- built$data[[1]]
+  expect_equal(range(dat$x), c(-1, 1), tolerance = 1e-3)
+  expect_equal(range(dat$y), c(-1, 1), tolerance = 1e-3)
+})
