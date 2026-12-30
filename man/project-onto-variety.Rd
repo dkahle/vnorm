@@ -254,7 +254,7 @@ project_onto_variety(
 
 
 # more complex curve
-p_complex <- mp("(x^2 + y^2)^2 - 2 * (x^2 - y^2)")
+p_complex <- mp("(x^2 + y^2)^2 - 2 (x^2 - y^2)")
 x_complex <- c(1, 1)
 x_complex_proj <- project_onto_variety(x_complex, p_complex)
 df_complex <- data.frame(
