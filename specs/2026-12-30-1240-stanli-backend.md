@@ -2,11 +2,16 @@
 
 **Purpose:** Record of the trial David asked for: "make a branch ... where we
 test out rebasing this project on stanli". Covers the design, what changed for
-users, the validation, and what is left to decide.
+users, the validation, and what is left to do.
+
+**Decided 2026-12-30:** vnorm stays on stanli. The branch is not merged until it
+has proved stable. CRAN users must be able to use vnorm, so stanli is optional
+(section 1.1). The compiled-model functions and arguments are removed.
 
 **Repository:** `dkahle/vnorm`, branch `stanli` (local; not pushed), off
 `main` at `0b4a210`.
-**Commits:** `0c70f72` (backend), `dcd8baf` (README, CI).
+**Commits:** `0c70f72` (backend), `dcd8baf` (README, CI), `1701674` (compiled
+models removed), `5f00820` (stanli optional, `install_stanli()`), `ec52308` (README).
 **Toolchain:** R 4.6.1 (arm64 macOS), stanli 0.47.0 (r-universe), mpoly
 1.1.2.900. Compared with CmdStan 2.38.0 (cmdstanr 0.9.0), through the vnorm
 installed on 2026-10-31.
@@ -28,8 +33,8 @@ names, so `...` keeps its meaning, and "stanfit" output keeps `$draws()`,
 
 Gone: `src/`, `cleanup`, `cleanup.win`, `inst/setup.R`, the compile cache, the
 template generators, the coefficient-data and x/y/z-remapping helpers, and the
-imports of cmdstanr, instantiate, and digest. New imports: stanli and
-posterior, which `$draws()` needs.
+imports of cmdstanr, instantiate, and digest. New: stanli, and posterior, which
+`$draws()` needs.
 
 The templates did two more things, which the generated programs now do:
 
@@ -40,15 +45,34 @@ The templates did two more things, which the generated programs now do:
 - **Any variable name.** Remapping to x/y/z hid clashes with the program's own
   names (`g`, `si`, `J`) and with Stan's reserved words (`data`, `lower`,
   `int`). `stan_var_names()` appends `_v` to such names, and
-  `restore_var_names()` undoes that in the output. stanli's parser decides what
-  is reserved, so there is no list to maintain.
+  `restore_var_names()` undoes that in the output. `stan_reserved_words` lists
+  the 52 words stanli 0.47.0's parser refuses, so that `code_only = TRUE` works
+  without stanli; a test compares the list with the parser.
+
+### 1.1 stanli is optional
+
+CRAN packages can only require packages that are on CRAN, and stanli is not. It
+is in Suggests, and `Additional_repositories` names its R-universe repository.
+
+- `install_stanli()` installs it from there, and its dependencies from the
+  user's repositories (cloud.r-project.org if no mirror is set). It does nothing
+  if a recent enough version is installed, unless `force = TRUE`, and stops if
+  the installation fails, where `install.packages()` only warns.
+- `stan_model()` is the only place that calls stanli. If stanli is missing or
+  too old, it stops with a message that names `install_stanli()`. vnorm never
+  installs anything by itself, which CRAN does not allow.
+- Everything else works without stanli: `rejection = TRUE`,
+  `code_only = TRUE`, `pdvnorm()`, projection, and plotting.
+- R-universe has stanli binaries for recent R on macOS and Windows. On Linux it
+  is compiled from source, which needs a C++20 compiler.
 
 ## 2. What changes for users
 
 | | CmdStan | stanli |
 |---|---|---|
-| `pre_compiled`, `user_compiled` | Choose a compiled model | Ignored, with a warning |
-| `compile_stan_code()`, `remove_stan_files()` | Manage compiled models | Do nothing, with a warning |
+| `pre_compiled`, `user_compiled` | Choose a compiled model | Removed |
+| `compile_stan_code()`, `remove_stan_files()` | Manage compiled models | Removed |
+| Installation | cmdstanr, CmdStan, and a C++ toolchain | `install_stanli()` |
 | `output = "stanfit"` | `CmdStanMCMC` | `stanli_cstanfit`. `$draws(format = "df")` is an error; use `"draws_df"`. No CSV files |
 | Names in "stanfit" output | x, y, z for template models | The polynomial's own, apart from `_v` names |
 | `"tibble"` partials | `dgx`, `dgy`, `dgz` for templates, whatever the variables; none otherwise | `dg<var>` for every single polynomial |
@@ -62,15 +86,27 @@ passes 0 for negative values.
 
 ## 3. Validation
 
-**Tests.** Every file passes, 804 expectations, with one skip (`skip_on_cran()`
-under a direct run). `R CMD check --no-tests --no-manual` gives Status: OK, and
-the tests ran separately against the installed copy. `main` was green on
-CmdStan beforehand.
+**Tests.** Every file passes in both setups below. The one skip with stanli is
+`skip_on_cran()` under a direct run; the rest are tests that sample with Stan.
+
+| Setup | Expectations | Failures | Skips | `R CMD check --as-cran` |
+|---|---|---|---|---|
+| With stanli, mpoly 1.1.2.900 | 817 | 0 | 1 | OK |
+| As from CRAN: no stanli, mpoly 1.1.2 | 771 | 0 | 14 | OK |
+
+The checks used `--no-tests --no-manual`, with CRAN's incoming checks off; the
+tests ran separately against the installed copies. `main` was green on CmdStan
+beforehand.
+
+**install_stanli().** Run for real into an empty library with no CRAN mirror
+set: 7 s for stanli and its four dependencies, all as binaries (R 4.6, arm64
+macOS), and stanli then sampled a model. Not tried on Windows or Linux.
 
 **Density.** `lp__` equals `pdvnorm(log = TRUE)` at the draws of 60 random
 problems: 1 to 3 equations, 1 to 4 variables (some named `g` and `data`),
 degree up to 4, `homo` both ways, half with a window. The worst relative error
-is 8.3e-14.
+is 8.3e-14. Another 60 after stanli became optional: 2.1e-10, for a system
+whose Gram matrix has condition number 1e10 at those draws; next 1.1e-12.
 
 **Against CmdStan.** 8000 draws, 8 chains one after another, default sampler
 settings. Times are elapsed seconds of a second call, so CmdStan's exclude
@@ -107,11 +143,12 @@ for the same seed, in 23.5 s and 2.8 s.
 
 ## 4. Open items
 
-- **Merge or not.** stanli is young (0.47.0) and moves quickly. vnorm would
-  depend on one maintainer's r-universe package; cmdstanr is not on CRAN
-  either.
-- **The deprecated functions and arguments** could be removed outright, since
-  vnorm is not on CRAN.
+- **Merging** waits until the branch has proved stable. stanli is young (0.47.0)
+  and moves quickly, and it has one maintainer.
+- **CRAN submission.** Expect a NOTE that stanli is not in a mainstream
+  repository. The tests take about 140 s in total without stanli, half of it in
+  the slowest fifth of `test-rvnorm-domain.R`; CRAN will want less, so skip the
+  slow ones there.
 - **`docs/`** (the pkgdown site) still describes CmdStan. Rebuild it on merging.
 - **README figures** still come from CmdStan draws. Re-knit on merging.
 - **CI** has not run with these changes; it runs on pushes to `main` and on
