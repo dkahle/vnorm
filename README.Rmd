@@ -38,18 +38,18 @@ You can install the development version of `vnorm` from GitHub with:
 
 ``` r
 if (!requireNamespace("devtools")) install.packages("devtools")
-install.packages("stanli",
-  repos = c("https://seantalts.r-universe.dev", "https://cloud.r-project.org")
-)
 devtools::install_github("dkahle/mpoly")
 devtools::install_github("dkahle/vnorm")
+vnorm::install_stanli() # for sampling with Stan
 ```
 
 `rvnorm()` uses Stan/HMC as the primary sampling backend, through
 [`stanli`](https://github.com/seantalts/stanli), which runs Stan models without
-CmdStan or a C++ toolchain. A rejection sampler interface is also available
-(`rejection = TRUE`) and can be useful for quick examples or simple
-low-dimensional cases.
+CmdStan. It is not on CRAN, so `install_stanli()` installs it from R-universe:
+as a binary for recent versions of R on macOS and Windows, and from source on
+Linux, which needs a C++20 compiler. Everything else in `vnorm` works without
+it, including the rejection sampler (`rejection = TRUE`), which can be useful
+for quick examples or simple low-dimensional cases.
 
 ## Quick Start: Sample and Plot a Variety
 
