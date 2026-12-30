@@ -14,8 +14,8 @@ installed, as to update it.}
 or \code{quiet}.}
 }
 \value{
-\code{TRUE}, invisibly. It is an error if stanli is not installed
-afterward.
+\code{TRUE}, invisibly. It is an error if stanli, or an update that
+QuickJSR needs, is not installed afterward.
 }
 \description{
 \code{\link[=rvnorm]{rvnorm()}} samples with Stan through the stanli package, which is not on
@@ -27,6 +27,10 @@ packages stanli needs from your usual repositories.
 stanli needs neither CmdStan nor, where R-universe has a binary, a compiler.
 It has binaries for recent versions of R on macOS and Windows. Elsewhere, as
 on Linux, R compiles stanli from source, which needs a C++20 compiler.
+
+stanli compiles models with the V8 package if you have it, and otherwise with
+QuickJSR. Old versions of QuickJSR can crash R when they do, so
+\code{install_stanli()} also updates QuickJSR if it is older than 1.11.0.
 
 Without stanli, the rest of vnorm still works, including
 \code{rvnorm(rejection = TRUE)} and \code{rvnorm(code_only = TRUE)}.

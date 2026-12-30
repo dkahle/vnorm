@@ -27,6 +27,7 @@ Imports:
     scales
 Suggests:
     stanli (>= 0.47.0),
+    QuickJSR (>= 1.11.0),
     testthat (>= 3.0.0),
     withr,
     vdiffr,
