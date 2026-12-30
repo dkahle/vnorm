@@ -67,8 +67,6 @@
 #'   [rejection_sampler()] default.
 #' @param refresh How many iterations pass between reports of sampling
 #'   progress; 0 or less reports none.
-#' @param pre_compiled,user_compiled Deprecated and ignored: every model now
-#'   starts sampling without being compiled.
 #' @param code_only If `TRUE`, only formulate and return Stan code.
 #' @param ... Additional arguments passed to the `$sample()` method of
 #'   [stanli::cstan_model()], such as `init`, `metric`, or `step_size`.
@@ -442,8 +440,7 @@ rvnorm <- function(
   verbose = FALSE, cores = min(chains, getOption("mc.cores", 1L)),
   homo = TRUE, noise = c("codomain", "domain", "none"), pilot_sd = NULL,
   w, vars, numerator, denominator, refresh = 0L,
-  code_only = FALSE, pre_compiled, user_compiled,
-  show_messages = FALSE, seed = NULL, ...
+  code_only = FALSE, show_messages = FALSE, seed = NULL, ...
 ) {
 
   if (
@@ -498,13 +495,6 @@ rvnorm <- function(
   if (!missing(numerator) || !missing(denominator)) {
     warning(
       "`numerator` and `denominator` are deprecated and ignored.",
-      call. = FALSE
-    )
-  }
-  if (!missing(pre_compiled) || !missing(user_compiled)) {
-    warning(
-      "`pre_compiled` and `user_compiled` are deprecated and ignored; ",
-      "models no longer need compiling.",
       call. = FALSE
     )
   }

@@ -28,8 +28,6 @@ rvnorm(
   denominator,
   refresh = 0L,
   code_only = FALSE,
-  pre_compiled,
-  user_compiled,
   show_messages = FALSE,
   seed = NULL,
   ...
@@ -120,9 +118,6 @@ and denominator forms.}
 progress; 0 or less reports none.}
 
 \item{code_only}{If \code{TRUE}, only formulate and return Stan code.}
-
-\item{pre_compiled, user_compiled}{Deprecated and ignored: every model now
-starts sampling without being compiled.}
 
 \item{show_messages}{If \code{TRUE}, Stan sampler messages are shown.}
 

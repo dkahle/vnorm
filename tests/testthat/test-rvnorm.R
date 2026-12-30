@@ -907,22 +907,6 @@ test_that("Stan-path output columns follow sorted variable order", {
   expect_equal(names(out_tbl), c("x", "y", "lp__"))
 })
 
-test_that("rvnorm() warns that `pre_compiled` and `user_compiled` do nothing", {
-  p <- mp("x^2 + y^2 - 1")
-  code <- rvnorm(10, p, sd = 0.1, code_only = TRUE)
-  expect_no_warning(rvnorm(10, p, sd = 0.1, code_only = TRUE))
-  expect_warning(
-    expect_identical(rvnorm(10, p, sd = 0.1, code_only = TRUE, pre_compiled = TRUE), code),
-    "deprecated and ignored"
-  )
-  expect_warning(
-    expect_identical(rvnorm(10, p, sd = 0.1, code_only = TRUE, user_compiled = TRUE), code),
-    "deprecated and ignored"
-  )
-  expect_warning(compile_stan_code(p, custom_stan_code = TRUE), "deprecated and does nothing")
-  expect_warning(remove_stan_files(), "deprecated and does nothing")
-})
-
 test_that("rvnorm() turns off reports for a negative refresh", {
   # CmdStan took refresh = -1; stanli stops at it
   capture <- new.env(parent = emptyenv())
